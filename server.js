@@ -470,6 +470,16 @@ function publicUser(u, pending) {
         serverTime: Date.now(),
         isVerified: u.isVerified,
         rules: { minWithdraw: fromMicro(MIN_WITHDRAW), minRefs: MIN_REFS, minAds: MIN_ADS },
+        // Sab reward amounts server se jate hain: app me wahi dikhta hai jo asal me milta hai
+        rewards: {
+            task: TASK_REWARD / U,
+            ref: REF_BONUS / U,
+            daily: DAILY_BONUS / U,
+            join: JOIN_BONUS / U,
+            ad: AD_REWARD / U,
+            line: ROUND_REWARD / U,
+            dayMax: ROUND_REWARD * ROUNDS_PER_DAY / U
+        },
         tasks: {
             tg2: !!(u.tasks && u.tasks.tg2),
             yt1: !!(u.tasks && u.tasks.yt1),
