@@ -409,11 +409,11 @@ input:focus{background:#fffbe0}
         <div class="rounds" id="rounds"></div>
       </div>
     </div>
-    <div class="daily"><span>Today's earnings</span><b><span id="day-earned" style="color:var(--ink)">0</span> / 1000000 BabyDoge</b></div>
+    <div class="daily"><span>Today's earnings</span><b><span id="day-earned" style="color:var(--ink)">0</span> / <span id="rw-daymax">1000000</span> BabyDoge</b></div>
 
     <div class="bento">
-      <div class="tile t-daily"><div class="tile-ic"><i class="fa-solid fa-calendar-day"></i></div><b>1M</b><span>per day</span></div>
-      <div class="tile t-refer"><div class="tile-ic"><i class="fa-solid fa-user-plus"></i></div><b>7M</b><span>per friend</span></div>
+      <div class="tile t-daily"><div class="tile-ic"><i class="fa-solid fa-calendar-day"></i></div><b id="rw-day">1M</b><span>per day</span></div>
+      <div class="tile t-refer"><div class="tile-ic"><i class="fa-solid fa-user-plus"></i></div><b id="rw-ref">7M</b><span>per friend</span></div>
       <div class="tile t-wd"><div class="tile-ic"><i class="fa-solid fa-arrow-up-from-bracket"></i></div><b id="tile-minwd">160M</b><span>min cash out</span></div>
     </div>
     <div class="quick">
@@ -429,26 +429,26 @@ input:focus{background:#fffbe0}
       <button id="seg-ads" onclick="switchEarnSeg('ads')"><i class="fa-solid fa-circle-play"></i> Watch Ads</button>
     </div>
     <div id="panel-tasks">
-    <p class="sub">Complete social tasks and earn <b>5M BabyDoge</b> each.</p>
+    <p class="sub">Complete social tasks and earn <b class="rw-task-n">5M BabyDoge</b> each.</p>
     <div class="card">
       <!-- Task: Join Telegram -->
       <div class="task"><div class="ti tg"><i class="fa-brands fa-telegram"></i></div>
-        <div class="tm"><b>Join Telegram</b><span>+5M BabyDoge</span></div>
+        <div class="tm"><b>Join Telegram</b><span class="rw-task">+5M BabyDoge</span></div>
         <button class="btn btn-green" id="task-tg2-btn" onclick="handleTask('tg2','https://t.me/paymentchanneluta')">Start</button></div>
       <!-- Task: YouTube 1 -->
       <div class="task"><div class="ti yt"><i class="fa-brands fa-youtube"></i></div>
-        <div class="tm"><b>YouTube 1</b><span>+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
+        <div class="tm"><b>YouTube 1</b><span class="rw-task">+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
         <button class="btn btn-green" id="task-yt1-btn" onclick="handleYT('yt1','https://youtube.com/@cryptotech2.1?si=Se0lLUv35lh1wVTn')">Open</button></div>
       <!-- Task: YouTube 2 -->
       <div class="task"><div class="ti yt"><i class="fa-brands fa-youtube"></i></div>
-        <div class="tm"><b>YouTube 2</b><span>+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
+        <div class="tm"><b>YouTube 2</b><span class="rw-task">+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
         <button class="btn btn-green" id="task-yt2-btn" onclick="handleYT('yt2','https://youtube.com/@noor-e-eman-j4x?si=c2J3wV8q8aTyg1GF')">Open</button></div>
     </div>
     </div>
 
     <!-- ===== WATCH ADS (task style: Open -> watch -> Claim) ===== -->
     <div id="panel-ads" style="display:none">
-      <p class="sub"><i class="fa-solid fa-bullhorn" style="color:#7c3aed;margin-right:4px"></i>Open an ad, watch it fully &amp; come back to claim <b>+100000 BabyDoge</b>. <b>Unlimited</b> ads every day!</p>
+      <p class="sub"><i class="fa-solid fa-bullhorn" style="color:#7c3aed;margin-right:4px"></i>Open an ad, watch it fully &amp; come back to claim <b class="rw-ad-n">+100000 BabyDoge</b>. <b>Unlimited</b> ads every day!</p>
       <div class="card">
         <div class="ad-stats"><span>Total ads watched</span><b id="ad-total">0</b></div>
         <div class="ad-stats"><span>Earned from ads</span><b id="ad-earned">0 BabyDoge</b></div>
@@ -459,8 +459,8 @@ input:focus{background:#fffbe0}
 
   <section id="tab-earn" class="tab-content">
     <div class="title-header">Your team</div>
-    <div class="lvl"><i class="fa-solid fa-users"></i><div><span>PER FRIEND</span><b>7M BabyDoge</b></div></div>
-    <p class="sub">Invite friends and earn <b>7M BabyDoge</b> per user who has successfully joined your referral link and completed verification.</p>
+    <div class="lvl"><i class="fa-solid fa-users"></i><div><span>PER FRIEND</span><b id="rw-ref-lvl">7M BabyDoge</b></div></div>
+    <p class="sub">Invite friends and earn <b class="rw-ref-n">7M BabyDoge</b> per user who has successfully joined your referral link and completed verification.</p>
     <div class="card">
       <span class="card-label">YOUR REFERRAL LINK</span>
       <div class="trx-input-wrapper"><input type="text" id="ref-link" readonly><button class="trx-copy-btn" onclick="copyRefLink()"><i class="fa-solid fa-copy"></i></button></div>
@@ -686,8 +686,26 @@ function setState(d) {
     renderAll();
 }
 
+// Reward amounts server se aate hain: jo server deta hai wahi har jagah dikhta hai
+const rwVal = (k, d) => (S && S.rewards && Number(S.rewards[k])) || d;
+const rwShort = (k, d) => short(rwVal(k, d));
+function renderRewards() {
+    if (!S || !S.rewards) return;
+    const set = (id, t) => { const e = document.getElementById(id); if (e) e.innerText = t; };
+    const all = (cls, t) => document.querySelectorAll('.' + cls).forEach(e => { e.innerText = t; });
+    set('rw-day', rwShort('dayMax', 1000000));
+    set('rw-ref', rwShort('ref', 7000000));
+    set('rw-ref-lvl', rwShort('ref', 7000000) + ' BabyDoge');
+    set('rw-daymax', fmtP(rwVal('dayMax', 1000000)));
+    all('rw-task', '+' + rwShort('task', 5000000) + ' BabyDoge');
+    all('rw-task-n', rwShort('task', 5000000) + ' BabyDoge');
+    all('rw-ref-n', rwShort('ref', 7000000) + ' BabyDoge');
+    all('rw-ad-n', '+' + fmtP(rwVal('ad', 100000)) + ' BabyDoge');
+}
+
 function renderAll() {
     if (!S) return;
+    renderRewards();
     showBalance();
     document.getElementById('withdraw-balance').innerText = fmt(S.balance);
     updateTaskButtons();
@@ -1286,7 +1304,7 @@ async function handleTask(id, link) {
     busy = false;
     if (!r.ok) { showToast(r.error || 'Error'); return; }
     setState(r.data);
-    showToast('+5M BabyDoge claimed!');
+    showToast('+' + rwShort('task', 5000000) + ' BabyDoge claimed!');
 }
 
 async function handleYT(id, link) {
@@ -1313,7 +1331,7 @@ async function handleYT(id, link) {
         }
         taskState[id] = null;
         setState(r.data);
-        showToast('+5M BabyDoge claimed!');
+        showToast('+' + rwShort('task', 5000000) + ' BabyDoge claimed!');
         return;
     }
 
