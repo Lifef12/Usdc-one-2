@@ -409,12 +409,12 @@ input:focus{background:#fffbe0}
         <div class="rounds" id="rounds"></div>
       </div>
     </div>
-    <div class="daily"><span>Today's earnings</span><b><span id="day-earned" style="color:var(--ink)">0</span> / 10,000,000 BabyDoge</b></div>
+    <div class="daily"><span>Today's earnings</span><b><span id="day-earned" style="color:var(--ink)">0</span> / 1000000 BabyDoge</b></div>
 
     <div class="bento">
-      <div class="tile t-daily"><div class="tile-ic"><i class="fa-solid fa-calendar-day"></i></div><b>10M</b><span>per day</span></div>
-      <div class="tile t-refer"><div class="tile-ic"><i class="fa-solid fa-user-plus"></i></div><b>20M</b><span>per friend</span></div>
-      <div class="tile t-wd"><div class="tile-ic"><i class="fa-solid fa-arrow-up-from-bracket"></i></div><b id="tile-minwd">80M</b><span>min cash out</span></div>
+      <div class="tile t-daily"><div class="tile-ic"><i class="fa-solid fa-calendar-day"></i></div><b>1M</b><span>per day</span></div>
+      <div class="tile t-refer"><div class="tile-ic"><i class="fa-solid fa-user-plus"></i></div><b>7M</b><span>per friend</span></div>
+      <div class="tile t-wd"><div class="tile-ic"><i class="fa-solid fa-arrow-up-from-bracket"></i></div><b id="tile-minwd">160M</b><span>min cash out</span></div>
     </div>
     <div class="quick">
       <button class="btn btn-green" onclick="switchTab('tasks')"><i class="fa-solid fa-gift"></i> Free BabyDoge</button>
@@ -429,26 +429,26 @@ input:focus{background:#fffbe0}
       <button id="seg-ads" onclick="switchEarnSeg('ads')"><i class="fa-solid fa-circle-play"></i> Watch Ads</button>
     </div>
     <div id="panel-tasks">
-    <p class="sub">Complete social tasks and earn <b>10M BabyDoge</b> each.</p>
+    <p class="sub">Complete social tasks and earn <b>5M BabyDoge</b> each.</p>
     <div class="card">
       <!-- Task: Join Telegram -->
       <div class="task"><div class="ti tg"><i class="fa-brands fa-telegram"></i></div>
-        <div class="tm"><b>Join Telegram</b><span>+10M BabyDoge</span></div>
+        <div class="tm"><b>Join Telegram</b><span>+5M BabyDoge</span></div>
         <button class="btn btn-green" id="task-tg2-btn" onclick="handleTask('tg2','https://t.me/paymentchanneluta')">Start</button></div>
       <!-- Task: YouTube 1 -->
       <div class="task"><div class="ti yt"><i class="fa-brands fa-youtube"></i></div>
-        <div class="tm"><b>YouTube 1</b><span>+10M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
+        <div class="tm"><b>YouTube 1</b><span>+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
         <button class="btn btn-green" id="task-yt1-btn" onclick="handleYT('yt1','https://youtube.com/@cryptotech2.1?si=Se0lLUv35lh1wVTn')">Open</button></div>
       <!-- Task: YouTube 2 -->
       <div class="task"><div class="ti yt"><i class="fa-brands fa-youtube"></i></div>
-        <div class="tm"><b>YouTube 2</b><span>+10M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
+        <div class="tm"><b>YouTube 2</b><span>+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
         <button class="btn btn-green" id="task-yt2-btn" onclick="handleYT('yt2','https://youtube.com/@noor-e-eman-j4x?si=c2J3wV8q8aTyg1GF')">Open</button></div>
     </div>
     </div>
 
     <!-- ===== WATCH ADS (task style: Open -> watch -> Claim) ===== -->
     <div id="panel-ads" style="display:none">
-      <p class="sub"><i class="fa-solid fa-bullhorn" style="color:#7c3aed;margin-right:4px"></i>Open an ad, watch it fully &amp; come back to claim <b>+5,000 BabyDoge</b>. <b>Unlimited</b> ads every day!</p>
+      <p class="sub"><i class="fa-solid fa-bullhorn" style="color:#7c3aed;margin-right:4px"></i>Open an ad, watch it fully &amp; come back to claim <b>+100000 BabyDoge</b>. <b>Unlimited</b> ads every day!</p>
       <div class="card">
         <div class="ad-stats"><span>Total ads watched</span><b id="ad-total">0</b></div>
         <div class="ad-stats"><span>Earned from ads</span><b id="ad-earned">0 BabyDoge</b></div>
@@ -459,8 +459,8 @@ input:focus{background:#fffbe0}
 
   <section id="tab-earn" class="tab-content">
     <div class="title-header">Your team</div>
-    <div class="lvl"><i class="fa-solid fa-users"></i><div><span>PER FRIEND</span><b>20M BabyDoge</b></div></div>
-    <p class="sub">Invite friends and earn <b>20M BabyDoge</b> per user who has successfully joined your referral link and completed verification.</p>
+    <div class="lvl"><i class="fa-solid fa-users"></i><div><span>PER FRIEND</span><b>7M BabyDoge</b></div></div>
+    <p class="sub">Invite friends and earn <b>7M BabyDoge</b> per user who has successfully joined your referral link and completed verification.</p>
     <div class="card">
       <span class="card-label">YOUR REFERRAL LINK</span>
       <div class="trx-input-wrapper"><input type="text" id="ref-link" readonly><button class="trx-copy-btn" onclick="copyRefLink()"><i class="fa-solid fa-copy"></i></button></div>
@@ -486,11 +486,11 @@ input:focus{background:#fffbe0}
 
     <div class="card">
       <div class="wd-title">Withdraw BabyDoge</div>
-      <div class="wd-net" id="wd-net-txt">Network: BNB Smart Chain (BEP20) · Minimum 80M BabyDoge</div>
+      <div class="wd-net" id="wd-net-txt">Network: BNB Smart Chain (BEP20) · Minimum 160M BabyDoge</div>
 
-      <div class="wd-notice">Enter your Baby Doge BEP20 wallet address (Trust Wallet or any supported exchange wallet).</div>
+      <div class="wd-notice">Enter your Baby Doge BEP20 wallet address (Trust Wallet or any supported exchange wallet). You can use a different wallet each time.</div>
 
-      <div class="wd-input"><i class="fa-solid fa-coins"></i><input type="number" id="withdraw-amount" placeholder="Amount (min 80,000,000)" min="80000000" step="1" inputmode="decimal"><button type="button" class="max-btn" onclick="setMaxWithdraw()">MAX</button></div>
+      <div class="wd-input"><i class="fa-solid fa-coins"></i><input type="number" id="withdraw-amount" placeholder="Amount (min 160,000,000)" min="160000000" step="1" inputmode="decimal"><button type="button" class="max-btn" onclick="setMaxWithdraw()">MAX</button></div>
       <div class="manual-box">
         <input type="text" id="manual-addr" placeholder="Your BEP20 wallet address (0x...)" autocomplete="off" autocapitalize="off" spellcheck="false">
       </div>
@@ -535,8 +535,8 @@ if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
 const API_BASE = 'https://usdc-one-2.onrender.com';   // Render server
 const BOT_USERNAME = 'BabydogeTapfiTg_Bot';
 const COOLDOWN = 24 * 3600 * 1000;
-const DAILY_REWARD = 10000000;   // BabyDoge per day
-const MIN_WITHDRAW = 80000000;  // 80M BabyDoge (server /api/me se bhi aata hai: S.rules)
+const DAILY_REWARD = 1000000;   // BabyDoge per day (tap)
+const MIN_WITHDRAW = 160000000;  // 160M BabyDoge (server /api/me se bhi aata hai: S.rules)
 const MIN_REFS = 4;             // withdraw ke liye kam az kam 4 verified referrals (server bhi check karta hai)
 const MIN_ADS = 4;              // withdraw ke liye kam az kam 4 ads (server bhi check karta hai)
 const AD_MIN_WATCH = 15000;     // ad ka poora time (15s). Isse pehle Claim nahi milta (server bhi check karta hai)
@@ -556,14 +556,15 @@ const AX_LOGO = 'https://i.ibb.co/GQhj6BcW/file-00000000f5788211a63c0b8d93d20ebf
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('en-US');
+const fmtP = n => String(Math.floor(Number(n) || 0));   // bina comma (ads + tap)
 
 const TASK_BTN = { tg2: 'task-tg2-btn', yt1: 'task-yt1-btn', yt2: 'task-yt2-btn' };
 
 // ===== TAP CONSTANTS (server ke constants se match) =====
 const TAP_TARGET = 30;                       // ek line = 30 taps
 const ROUNDS_PER_DAY = 10;                   // din me 10 lines
-const ROUND_REWARD = 1000000;                // ek line = 1M BabyDoge (10 x 1M = 10M / day)
-const TAP_REWARD = ROUND_REWARD / TAP_TARGET; // ~0.001667 BabyDoge per tap
+const ROUND_REWARD = 100000;                 // ek line = 100K BabyDoge (10 x 100K = 1M / day)
+const TAP_REWARD = ROUND_REWARD / TAP_TARGET; // ~3,333 BabyDoge per tap
 const ROUND_COOLDOWN = 0;                    // line poori hone ke baad koi wait nahi
 const MAX_TPS = 14;                          // insani limit: max taps / second
 const FLUSH_EVERY = 10;
@@ -594,15 +595,15 @@ const PREVIEW = ALLOW_PREVIEW && !initData;
 const MOCK = { balance: 0,
     lineTaps: 0, isVerified: false, tapDone: 0, nextTime: 0, tasks: {}, proof: null,
     referrals: [
-        { id: 123456789, date: Date.now() - 86400000 * 2, bonus: 20000000 },
-        { id: 987654321, date: Date.now() - 86400000, bonus: 20000000 }
+        { id: 123456789, date: Date.now() - 86400000 * 2, bonus: 7000000 },
+        { id: 987654321, date: Date.now() - 86400000, bonus: 7000000 }
     ],
     withdrawals: [] };
 function mockData() {
     return { balance: Math.round(MOCK.balance * 10000) / 10000, isVerified: MOCK.isVerified, serverTime: Date.now(),
         rules: { minWithdraw: MIN_WITHDRAW, minRefs: MIN_REFS },
         tap: { done: MOCK.tapDone, max: ROUNDS_PER_DAY, target: TAP_TARGET, perTap: TAP_REWARD, lineTaps: MOCK.lineTaps, cooldown: 15000, nextTime: MOCK.nextTime },
-        ads: { reward: 5000, cooldown: 0, lastClaim: 0, watched: 0 },
+        ads: { reward: 100000, cooldown: 0, lastClaim: 0, watched: 0 },
         tasks: MOCK.tasks, proof: MOCK.proof, referrals: MOCK.referrals, withdrawals: MOCK.withdrawals };
 }
 async function mockApi(path, body) {
@@ -623,15 +624,15 @@ async function mockApi(path, body) {
         }
         case '/api/task':
             if (MOCK.tasks[body.taskId]) return bad('Task already claimed');
-            MOCK.tasks[body.taskId] = true; MOCK.balance += 10000000; return ok();
+            MOCK.tasks[body.taskId] = true; MOCK.balance += 5000000; return ok();
         case '/api/yt/submit':
             if (MOCK.tasks[body.taskId]) return bad('Task already claimed');
             MOCK.proof = { task: body.taskId }; return ok();
         case '/api/yt/claim':
             if (!MOCK.proof || MOCK.proof.task !== body.taskId) return bad('Submit the task first');
-            MOCK.tasks[body.taskId] = true; MOCK.proof = null; MOCK.balance += 10000000; return ok();
+            MOCK.tasks[body.taskId] = true; MOCK.proof = null; MOCK.balance += 5000000; return ok();
         case '/api/withdraw':
-            if (!body.amount || body.amount < MIN_WITHDRAW) return bad('Minimum withdrawal is 80M BabyDoge');
+            if (!body.amount || body.amount < MIN_WITHDRAW) return bad('Minimum withdrawal is 160M BabyDoge');
             if (MOCK.referrals.length < MIN_REFS) return bad('You need at least ' + MIN_REFS + ' verified referrals to withdraw. You have ' + MOCK.referrals.length + '.');
             if (body.amount > MOCK.balance) return bad('Insufficient balance');
             if (!/^0x[a-fA-F0-9]{40}$/.test(body.address || '')) return bad('Invalid wallet');
@@ -755,7 +756,7 @@ async function checkVerification() {
     hideVerify();
     switchTab('home');
     axMarkSeen();
-    showToast(r.joinBonus ? 'Verified! Joining bonus +5M BabyDoge added' : 'Verification successful!');
+    showToast(r.joinBonus ? 'Verified! Joining bonus +500K BabyDoge added' : 'Verification successful!');
 }
 
 /* =====================================================
@@ -1120,7 +1121,7 @@ function tapFx(e, amt) {
     const x = (e && e.clientX != null ? e.clientX : r.left + r.width / 2) - r.left;
     const y = (e && e.clientY != null ? e.clientY : r.top + r.height / 2) - r.top;
     const f = document.createElement('div');
-    f.className = 'fx'; f.textContent = '+' + fmt(amt);
+    f.className = 'fx'; f.textContent = '+' + fmtP(amt);
     f.style.left = (x - 24) + 'px'; f.style.top = (y - 20) + 'px';
     core.appendChild(f);
     setTimeout(() => f.remove(), 800);
@@ -1178,7 +1179,7 @@ async function flushTaps() {
         return;
     }
     setState(r.data);
-    if (tapInfo().done > d0) showToast('Line completed! +' + fmt(ROUND_REWARD) + ' BabyDoge earned');
+    if (tapInfo().done > d0) showToast('Line completed! +' + fmtP(ROUND_REWARD) + ' BabyDoge earned');
     if (pending > 0) {
         const t = tapInfo();
         if (pending >= FLUSH_EVERY || lineTotal(t) >= t.target) flushTaps();
@@ -1197,8 +1198,8 @@ function renderTap() {
     const lt = (t.done >= t.max || left > 0) ? 0 : lineTotal(t);
 
     const earned = (t.done * t.target + lt) * t.per;
-    document.getElementById('day-earned').innerText = fmt(earned);
-    const td = document.getElementById('today'); if (td) td.innerText = fmt(earned);
+    document.getElementById('day-earned').innerText = fmtP(earned);
+    const td = document.getElementById('today'); if (td) td.innerText = fmtP(earned);
     const ring = document.getElementById('ring-prg');
     if (ring) ring.style.strokeDashoffset = (615.75 * (1 - Math.min(1, (t.done * t.target + lt) / (t.max * t.target)))).toFixed(2);
 
@@ -1213,7 +1214,7 @@ function renderTap() {
     if (t.done >= t.max) {
         core.classList.add('locked'); line.classList.add('full');
         title.innerText = 'DAILY LIMIT REACHED'; cnt.innerText = t.max + ' / ' + t.max;
-        sub.innerText = 'You earned the full ' + fmt(t.max * t.target * t.per) + ' BabyDoge today. Come back tomorrow!';
+        sub.innerText = 'You earned the full ' + fmtP(t.max * t.target * t.per) + ' BabyDoge today. Come back tomorrow!';
     } else if (left > 0) {
         core.classList.add('locked'); line.classList.add('cool');
         title.innerText = 'NEXT LINE IN'; cnt.innerText = fmtLeft(left);
@@ -1221,7 +1222,7 @@ function renderTap() {
     } else {
         core.classList.remove('locked');
         title.innerText = 'TAP LINE'; cnt.innerText = lt + ' / ' + t.target;
-        sub.innerText = 'Every tap earns +' + fmt(t.per) + ' BabyDoge • line ' + (t.done + 1) + ' of ' + t.max;
+        sub.innerText = 'Every tap earns +' + fmtP(t.per) + ' BabyDoge • line ' + (t.done + 1) + ' of ' + t.max;
     }
 }
 function checkMiningTimer() { renderTap(); }
@@ -1285,7 +1286,7 @@ async function handleTask(id, link) {
     busy = false;
     if (!r.ok) { showToast(r.error || 'Error'); return; }
     setState(r.data);
-    showToast('+10M BabyDoge claimed!');
+    showToast('+5M BabyDoge claimed!');
 }
 
 async function handleYT(id, link) {
@@ -1312,7 +1313,7 @@ async function handleYT(id, link) {
         }
         taskState[id] = null;
         setState(r.data);
-        showToast('+10M BabyDoge claimed!');
+        showToast('+5M BabyDoge claimed!');
         return;
     }
 
@@ -1404,7 +1405,7 @@ const AD_TOKEN_LOCAL_TTL = 9 * 60 * 1000;   // server TTL 10 min, thoda pehle re
 let adCount = 0;          // abhi kitne ad cards bane hain (scroll par barhte rehte hain = unlimited)
 const AD_BATCH = 4;       // har baar itne naye cards add hote hain
 
-const adRewardAmt = () => (S && S.ads && Number(S.ads.reward)) || 5000;
+const adRewardAmt = () => (S && S.ads && Number(S.ads.reward)) || 100000;
 const adWatched = () => (S && S.ads && Number(S.ads.watched)) || 0;
 const minAdsReq = () => (S && S.rules && Number(S.rules.minAds)) || MIN_ADS;
 
@@ -1418,7 +1419,7 @@ function addAdCards(n) {
             '<div class="ad-art"><i class="fa-solid fa-clapperboard"></i><img src="' + AX_LOGO + '" alt=""></div>' +
             '<div class="ad-div"></div>' +
             '<div class="ad-body"><b id="adt-' + i + '">Watch Ad</b>' +
-            '<span class="ad-pill"><i class="fa-solid fa-circle-check"></i><em id="adr-' + i + '">+5,000 BabyDoge</em></span>' +
+            '<span class="ad-pill"><i class="fa-solid fa-circle-check"></i><em id="adr-' + i + '">+100000 BabyDoge</em></span>' +
             '<small id="adh-' + i + '"></small></div>' +
             '<button class="ad-btn" id="adb-' + i + '" onclick="watchAd(' + i + ')">Open</button></div>';
     }
@@ -1441,14 +1442,14 @@ function renderAdBtn() {
     const w = adWatched(), rew = adRewardAmt();
     const tot = $id('ad-total'), ern = $id('ad-earned');
     if (tot) tot.innerText = fmt(w);
-    if (ern) ern.innerText = fmt(w * rew) + ' BabyDoge';
+    if (ern) ern.innerText = fmtP(w * rew) + ' BabyDoge';
 
     if (adTok && Date.now() - adTokAt > AD_TOKEN_LOCAL_TTL && !adBusy) { adTok = null; adIdx = -1; }
 
     for (let i = 0; i < adCount; i++) {
         const b = $id('adb-' + i); if (!b) continue;
         $id('adt-' + i).innerText = 'Watch Ad #' + (w + i + 1);
-        $id('adr-' + i).innerText = '+' + fmt(rew) + ' BabyDoge';
+        $id('adr-' + i).innerText = '+' + fmtP(rew) + ' BabyDoge';
         let text, cls = 'ad-btn', dis = false, hint;
         if (adBusy) {
             if (i === adIdx) { text = adBusyLabel; dis = true; cls += ' off'; hint = 'Please wait...'; }
@@ -1501,7 +1502,7 @@ async function watchAd(i) {
             }
             adTok = null;
             setState(cl.data);   // watched +1 => list aage barh jati hai, next ad foran "Open" (koi wait nahi)
-            showToast('+' + fmt(cl.reward || adRewardAmt()) + ' BabyDoge claimed!');
+            showToast('+' + fmtP(cl.reward || adRewardAmt()) + ' BabyDoge claimed!');
             return;
         }
 
