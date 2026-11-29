@@ -30,14 +30,14 @@ const fromMicro = m => Math.round(Number(m) || 0) / U;
 const fmtU = m => String(Number((Number(m) / U).toFixed(6)));          // plain number (on-chain ke liye)
 const fmtD = m => (Number(m) / U).toLocaleString('en-US', { maximumFractionDigits: 2 });   // display (commas)
 
-const TASK_REWARD = 2e6 * U;          // 2M BabyDoge per task (3 tasks)
-const REF_BONUS = 5e6 * U;           // 5M BabyDoge per referral
+const TASK_REWARD = 5e6 * U;         // 5M BabyDoge per task (3 tasks)
+const REF_BONUS = 7e6 * U;           // 7M BabyDoge per referral
 const JOIN_BONUS = 0.5e6 * U;        // 500K BabyDoge joining bonus (pehli baar verify par)
-const DAILY_BONUS = 0.5e6 * U;       // 500K BabyDoge daily bonus (din me ek baar, UTC)
-const MIN_WITHDRAW = 80e6 * U;      // 80M BabyDoge minimum withdraw
+const DAILY_BONUS = 1e6 * U;         // 1M BabyDoge daily bonus (din me ek baar, UTC)
+const MIN_WITHDRAW = 160e6 * U;     // 160M BabyDoge minimum withdraw
 // ---------- WATCH ADS (Monetag rewarded) ----------
 // Flow: Open (start token) -> ad POORA dekho (15s) -> Claim (one-time token). Reward sirf SERVER credit karta hai.
-const AD_REWARD = 5000 * U;            // 5,000 BabyDoge per ad (change here)
+const AD_REWARD = 100000 * U;          // 100,000 BabyDoge per ad (change here)
 const AD_COOLDOWN_MS = 0;             // claim ke baad koi wait nahi: next ad foran open hota hai
 const AD_MIN_WATCH_MS = 15 * 1000;    // Open ke baad itna time guzarna lazmi (ad ka poora time = 15s)
 const AD_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -119,7 +119,7 @@ const UserSchema = new mongoose.Schema({
     lastTapAt: { type: Number, default: 0 },
     // daily bonus (UTC din)
     dailyDay: { type: String, default: '' },
-    // withdraw wallet: pehle withdraw par lock, ek wallet = ek account
+    // wallet: ab lock nahi hota (user har withdraw par koi bhi BEP-20 wallet use kar sakta hai)
     wallet: { type: String, default: null },
     referredBy: { type: String, default: null },
     refCredited: { type: Boolean, default: false },
@@ -134,8 +134,7 @@ const UserSchema = new mongoose.Schema({
     withdrawals: { type: Array, default: [] },
     createdAt: { type: Number, default: Date.now }
 });
-// Ek wallet sirf ek account par (null wale ignore hote hain)
-UserSchema.index({ wallet: 1 }, { unique: true, partialFilterExpression: { wallet: { $type: 'string' } } });
+// NOTE: wallet unique index hata diya (multiple wallets allowed).
 // Team list / purane referrals dhoondne ke liye
 UserSchema.index({ referredBy: 1 });
 const User = mongoose.model('User', UserSchema);
@@ -154,6 +153,11 @@ mongoose.connection.on('open', async () => {
         const c4 = await User.collection.updateMany({ adTok: { $exists: false } }, { $set: { adTok: '' } });
         console.log('🛠 Ad fields fixed ->', c1.modifiedCount, c2.modifiedCount, c3.modifiedCount, c4.modifiedCount);
     } catch (e) { console.log('Array/ad fix error:', e.message); }
+    // Purana unique wallet index (agar maujood ho) hata do taake multiple wallets / same wallet chal sake
+    try {
+        await User.collection.dropIndex('wallet_1');
+        console.log('🛠 Old wallet unique index dropped');
+    } catch (e) { /* index pehle se nahi hai: theek hai */ }
 });
 
 // userId unique: ek user ki ek waqt mein sirf ek pending withdrawal
@@ -612,7 +616,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v7-ads' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v8-multiwallet' }));
 
 // ---------- USER API ----------
 
@@ -811,7 +815,7 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
     res.json({ ok: true, data: await userView(done), reward: AD_REWARD / U });
 }));
 
-// ---------- DAILY BONUS (500K, din me ek baar) ----------
+// ---------- DAILY BONUS (1M, din me ek baar) ----------
 app.post('/api/daily', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
@@ -930,20 +934,9 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
-    const addr = address.toLowerCase();
-    if (u.wallet && u.wallet !== addr) {
-        return res.json({ ok: false, error: 'Withdrawals go only to your first used wallet. Contact support to change it.' });
-    }
-    if (!u.wallet) {
-        try {
-            await User.updateOne({ id: u.id, wallet: null }, { $set: { wallet: addr } });
-        } catch (e) {
-            if (e && e.code === 11000) return res.json({ ok: false, error: 'This wallet is already linked to another account.' });
-            throw e;
-        }
-        const fresh = await User.findOne({ id: u.id });
-        if (!fresh || fresh.wallet !== addr) return res.json({ ok: false, error: 'Withdrawals go only to your first used wallet.' });
-    }
+    // WALLET LOCK HATA DIYA: user har withdraw par koi bhi BEP-20 wallet use kar sakta hai.
+    // Last used wallet sirf admin ki info ke liye save hota hai (koi restriction nahi).
+    try { await User.updateOne({ id: u.id }, { $set: { wallet: address.toLowerCase() } }); } catch (e) { /* ignore */ }
 
     const reqId = 'wd_' + crypto.randomBytes(6).toString('hex');
 
@@ -1277,7 +1270,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 <p>👤 <b>${esc(found.username)}</b> | ID: <code>${esc(found.id)}</code></p>
 <p>💰 Balance: <b>${fmtD(found.balance)} ${COIN}</b> | 📤 Total Withdrawn: <b>${fmtD(found.totalWithdrawn)} ${COIN}</b></p>
 <p>✅ Verified: ${found.isVerified ? 'Yes' : 'No'} | 🚫 Banned: ${found.isBanned ? 'Yes' : 'No'} | 👥 Referrals (verified): ${fs.refs} | Referred by: ${esc(found.referredBy || 'Direct')} | Ref credited: ${found.refCredited ? 'Yes' : 'No'} | Device allowed: ${found.deviceOk ? 'Yes' : 'No'}</p>
-<p>👆 Today's lines: ${ts.done} / ${ROUNDS_PER_DAY} | 🎬 Ads watched: ${Number(found.adsWatched) || 0} | 🏦 Wallet: <code>${esc(found.wallet || 'not linked')}</code></p>
+<p>👆 Today's lines: ${ts.done} / ${ROUNDS_PER_DAY} | 🎬 Ads watched: ${Number(found.adsWatched) || 0} | 🏦 Last wallet: <code>${esc(found.wallet || 'not linked')}</code></p>
 <div class="row"><input type="number" step="any" id="amt" placeholder="Amount (${COIN})">
 <button class="b g" data-act="bal" data-do="add" data-uid="${esc(found.id)}">+ Add</button>
 <button class="b r" data-act="bal" data-do="cut" data-uid="${esc(found.id)}">- Cut</button>
@@ -1324,7 +1317,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <tr><td>👆 Tap + Daily + Admin (est.)</td><td>-</td><td><b>${fmtD(rwTap)} ${COIN}</b></td></tr>
 <tr><td><b>TOTAL</b></td><td></td><td><b>${fmtD(rwAll)} ${COIN}</b></td></tr>
 </table>
-<p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus aur admin ke add/cut bhi shamil hain.</p></div>
+<p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
 <div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Action</th></tr>${reqRows}</table>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
 <div class="card"><h3>🛠 Referral Repair</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Missed referrals (user verified but referrer got no bonus) ko ek click me theek karo.</p><button class="b g" style="width:100%" data-act="rep">Repair All Referrals</button></div>
@@ -1393,7 +1386,7 @@ app.post('/admin/resetdevice', checkAdmin, wrap(async (req, res) => {
 app.post('/admin/resetwallet', checkAdmin, wrap(async (req, res) => {
     const u = await User.findOneAndUpdate({ id: String(req.body.userId) }, { $set: { wallet: null } }, { new: true });
     if (!u) return res.json({ ok: false, message: 'User not found' });
-    res.json({ ok: true, message: 'Wallet unlinked. User can link a new wallet on next withdraw.' });
+    res.json({ ok: true, message: 'Wallet info cleared.' });
 }));
 
 // Galat 'Multiple account' block hata do: is user par fingerprint/IP matching nahi lagegi (same deviceId wali check phir bhi chalti hai)
