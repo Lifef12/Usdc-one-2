@@ -34,15 +34,16 @@ const TASK_REWARD = 5e6 * U;         // 5M BabyDoge per task (3 tasks)
 const REF_BONUS = 7e6 * U;           // 7M BabyDoge per referral
 const JOIN_BONUS = 0.5e6 * U;        // 500K BabyDoge joining bonus (pehli baar verify par)
 const DAILY_BONUS = 1e6 * U;         // 1M BabyDoge daily bonus (din me ek baar, UTC)
-const MIN_WITHDRAW = 160e6 * U;     // 160M BabyDoge minimum withdraw
+const MIN_WITHDRAW = 160e6 * U;      // 160M BabyDoge minimum withdraw
+
 // ---------- WATCH ADS (Monetag rewarded) ----------
 // Flow: Open (start token) -> ad POORA dekho (15s) -> Claim (one-time token). Reward sirf SERVER credit karta hai.
 const AD_REWARD = 100000 * U;          // 100,000 BabyDoge per ad (change here)
-const AD_COOLDOWN_MS = 0;             // claim ke baad koi wait nahi: next ad foran open hota hai
-const AD_MIN_WATCH_MS = 15 * 1000;    // Open ke baad itna time guzarna lazmi (ad ka poora time = 15s)
+const AD_COOLDOWN_MS = 0;              // claim ke baad koi wait nahi: next ad foran open hota hai
+const AD_MIN_WATCH_MS = 15 * 1000;     // Open ke baad itna time guzarna lazmi (ad ka poora time = 15s)
 const AD_TOKEN_TTL_MS = 10 * 60 * 1000;
-const MIN_REFS = 4;                  // withdraw ke liye kam az kam itne VERIFIED referrals zaroori
-const MIN_ADS = 4;                   // withdraw ke liye kam az kam itne Watch-Ads (claimed) zaroori
+const MIN_REFS = 4;                    // withdraw ke liye kam az kam itne VERIFIED referrals zaroori
+const MIN_ADS = 4;                     // withdraw ke liye kam az kam itne Watch-Ads (claimed) zaroori
 
 // ---------- TAP SYSTEM ----------
 // Ek line = TAP_TARGET taps. Line poori hone par seedha nayi line (koi wait nahi). Din me ROUNDS_PER_DAY lines.
@@ -56,6 +57,14 @@ const BOT_USERNAME = 'BabydogeTapfiTg_Bot';
 
 // YouTube: Submit ke kitni der baad Claim allowed hoga. 0 = delay nahi.
 const YT_CLAIM_DELAY = 10 * 1000;
+
+// ---------- AUTO MESSAGES (100 lines, 1 line har 1 ghante) ----------
+// AUTO_MSG_ENABLED=false (Render env) se band hota hai. Default: chalu.
+const AUTO_MSGS = require('./auto-messages');
+const AUTO_ENABLED = (process.env.AUTO_MSG_ENABLED || 'true') === 'true';
+// Har line ke beech theek 60 minute (1 ghanta). Chahiye to [30] ya [120] likh sakte ho.
+const AUTO_GAPS_MIN = [60];
+const pickGap = () => AUTO_GAPS_MIN[Math.floor(Math.random() * AUTO_GAPS_MIN.length)] * 60 * 1000;
 
 // ---------- CHANNELS ----------
 const CHANNEL_UPDATES = { id: '@updatechanneluta', name: 'Official Updates Channel', url: 'https://t.me/updatechanneluta' };
@@ -139,8 +148,8 @@ const UserSchema = new mongoose.Schema({
 UserSchema.index({ referredBy: 1 });
 const User = mongoose.model('User', UserSchema);
 
-// ONE-TIME FIX: purane users jinki referrals / withdrawals field array nahi hai ("Cannot apply $pull to a non-array value" error)
-// + AD FIX: purane users ke documents me ad fields (adLastClaim, adTokAt, adsWatched, adTok) hi nahi the.
+// ONE-TIME FIX: purane users jinki referrals / withdrawals field array nahi hai
+// + AD FIX: purane users ke documents me ad fields hi nahi the.
 // Ye har start par chalta hai, safe hai (sirf kharab / missing fields theek karta hai).
 mongoose.connection.on('open', async () => {
     try {
@@ -153,7 +162,7 @@ mongoose.connection.on('open', async () => {
         const c4 = await User.collection.updateMany({ adTok: { $exists: false } }, { $set: { adTok: '' } });
         console.log('🛠 Ad fields fixed ->', c1.modifiedCount, c2.modifiedCount, c3.modifiedCount, c4.modifiedCount);
     } catch (e) { console.log('Array/ad fix error:', e.message); }
-    // Purana unique wallet index (agar maujood ho) hata do taake multiple wallets / same wallet chal sake
+    // Purana unique wallet index (agar maujood ho) hata do
     try {
         await User.collection.dropIndex('wallet_1');
         console.log('🛠 Old wallet unique index dropped');
@@ -174,6 +183,13 @@ const PendingClaim = mongoose.model('PendingClaim', new mongoose.Schema({
     task: { type: String, required: true },
     createdAt: { type: Number, default: Date.now }
 }));
+
+// Auto messages ka state (kitne bheje, agla kab). Ek hi document: _id = 'main'
+const AutoState = mongoose.model('AutoState', new mongoose.Schema({
+    _id: { type: String },
+    index: { type: Number, default: 0 },     // kitne messages bhej chuke
+    nextAt: { type: Number, default: 0 }     // agla message kab bhejna hai (ms)
+}, { versionKey: false }));
 
 // ---------- MULTIPLE ACCOUNT DETECTION (1 device = 1 account) ----------
 const DEVICE_LOCK = true;   // false = detection band
@@ -211,7 +227,6 @@ async function deviceConflict(userId, deviceId, fp, fp2, ip, skipFp) {
     if (others.length) {
         const oldestOther = Math.min(...others.map(o => o.createdAt));
         if (!mine || mine.createdAt >= oldestOther) {
-            // Admin ke liye log: kis account se kyun match hua (har pair ek hi baar)
             const first = others.find(o => o.createdAt === oldestOther) || others[0];
             const lk = userId + '>' + first.userId;
             if (!conflictLogged.has(lk)) {
@@ -304,7 +319,7 @@ async function sendWelcome(chatId, reply_markup) {
         const r = await tg(isGif ? 'sendAnimation' : 'sendPhoto', {
             chat_id: chatId,
             [isGif ? 'animation' : 'photo']: WELCOME_IMG,
-            caption: WELCOME_TEXT,        // caption limit 1024 chars (abhi ~400)
+            caption: WELCOME_TEXT,
             parse_mode: 'HTML',
             reply_markup
         });
@@ -373,7 +388,6 @@ function displayName(u) { return u.username ? `@${u.username}` : (u.first_name |
 
 async function auth(req, res, next) {
     try {
-        // Database abhi connect nahi hua to saaf message do (crash ya 404 nahi)
         if (!dbReady()) return res.status(503).json({ ok: false, error: 'Server is starting, please try again in a minute' });
 
         // IP level rate limit
@@ -397,7 +411,7 @@ async function auth(req, res, next) {
         // User level rate limit
         if (!rl('u:' + id, 150, 60000)) return res.status(429).json({ ok: false, error: 'Too many requests. Please slow down.' });
 
-        // FIX: upsert race (E11000) par dobara try, 500 error nahi
+        // upsert race (E11000) par dobara try, 500 error nahi
         let user;
         try {
             user = await User.findOneAndUpdate(
@@ -444,7 +458,7 @@ function tapState(u) {
     return { done: same ? u.tapDone : 0, line: same ? u.tapLine : 0, next: same ? u.tapNext : 0 };
 }
 
-// Referral list saaf karke bhejo (purani/kharab entries ko theek ya hata do)
+// Referral list saaf karke bhejo
 function cleanReferrals(list) {
     return (Array.isArray(list) ? list : []).map(r => {
         r = r || {};
@@ -470,7 +484,6 @@ function publicUser(u, pending) {
         serverTime: Date.now(),
         isVerified: u.isVerified,
         rules: { minWithdraw: fromMicro(MIN_WITHDRAW), minRefs: MIN_REFS, minAds: MIN_ADS },
-        // Sab reward amounts server se jate hain: app me wahi dikhta hai jo asal me milta hai
         rewards: {
             task: TASK_REWARD / U,
             ref: REF_BONUS / U,
@@ -495,7 +508,6 @@ function publicUser(u, pending) {
             nextTime: t.next
         },
         daily: { claimed: u.dailyDay === utcDay(), reward: fromMicro(DAILY_BONUS) },
-        // Watch Ads info: reward, cooldown (0 = koi wait nahi), min watch time, total watched
         ads: {
             reward: AD_REWARD / U,
             cooldown: AD_COOLDOWN_MS,
@@ -529,7 +541,6 @@ async function userView(u) {
 }
 
 // ---------- USER STATS (admin ko withdraw request me dikhane ke liye) ----------
-// refs = VERIFIED referrals ki ginti, totalWithdrawn = ab tak paid total, paidCount = kitni baar paid hua
 async function userStats(userId) {
     const id = String(userId);
     const [refs, u] = await Promise.all([
@@ -549,7 +560,7 @@ const statsLine = s =>
     `🎬 Ads Watched: <b>${s.ads || 0}</b>\n` +
     `📤 Total Withdrawn: <b>${fmtD(s.totalWithdrawn)} ${COIN}</b> (${s.paidCount} paid)`;
 
-// ---------- REFERRAL CREDIT (FIXED) ----------
+// ---------- REFERRAL CREDIT ----------
 // Naya user verify hote hi referrer ko bonus + notification milta hai.
 // Sirf ek baar credit hota hai (refCredited flag se atomic claim). Fail par flag wapas false.
 async function creditReferral(userId) {
@@ -557,7 +568,6 @@ async function creditReferral(userId) {
     if (!u || !u.isVerified || !u.referredBy || u.referredBy === u.id) return false;
     const refId = u.referredBy;
 
-    // Referrer ki referrals field array na ho to [] bana do (purana data)
     await User.collection.updateOne(
         { id: refId, referrals: { $not: { $type: 'array' } } },
         { $set: { referrals: [] } }
@@ -597,7 +607,6 @@ async function creditReferral(userId) {
 
         return true;
     } catch (e) {
-        // rollback: agli baar dobara try ho sake
         await User.updateOne({ id: u.id }, { $set: { refCredited: false } });
         throw e;
     }
@@ -626,12 +635,10 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v8-multiwallet' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v9-auto' }));
 
 // ---------- USER API ----------
 
-// SPEED: channel check + referral steps ab BACKGROUND me chalte hain (response ka intezar nahi).
-// App 2 second me khulti hai. Check har user ke liye 5 minute me ek baar hota hai.
 async function backgroundVerifyCheck(userId, hasReferrer) {
     try {
         const r = await checkVerifyChannels(userId);
@@ -644,7 +651,6 @@ async function backgroundVerifyCheck(userId, hasReferrer) {
                 await creditPendingForReferrer(userId);
             } catch (e) { console.log('Referral step error (ignored):', e.message); }
         }
-        // r.error (Telegram issue) par verified status chhedna nahi
     } catch (e) { console.log('Background channel check error (ignored):', e.message); }
 }
 
@@ -652,13 +658,12 @@ app.post('/api/me', auth, wrap(async (req, res) => {
     const u = req.user;
     if (u.isVerified && Date.now() - (meCheckAt.get(u.id) || 0) > 5 * 60 * 1000) {
         meCheckAt.set(u.id, Date.now());
-        backgroundVerifyCheck(u.id, !!u.referredBy);   // await nahi: fire and forget
+        backgroundVerifyCheck(u.id, !!u.referredBy);
     }
     let data;
     try {
         data = await userView(u);
     } catch (e) {
-        // team list fail ho to bhi basic data bhejo
         console.log('userView error, using basic view:', e.message);
         data = publicUser(u, null);
     }
@@ -681,7 +686,6 @@ app.post('/api/verify', auth, wrap(async (req, res) => {
     );
     const gotJoin = !!jb;
 
-    // FIX: referral fail ho to bhi verify success hona chahiye
     try { await creditReferral(u.id); }
     catch (e) { console.log('creditReferral error (ignored):', e.message); }
 
@@ -712,14 +716,12 @@ app.post('/api/tap', auth, wrap(async (req, res) => {
         if (t.done >= ROUNDS_PER_DAY) return { error: 'Daily limit reached. Come back tomorrow!', u };
         if (now < t.next) return { error: 'Wait for the next line.', u };
 
-        // insani raftaar: pichle batch ke baad itne seconds me itne hi taps possible
         const elapsed = Math.min(now - (u.lastTapAt || 0), 10000);
         const allowed = Math.floor(elapsed / 1000 * MAX_TPS) + 5;
         const n = Math.min(taps, allowed, TAP_TARGET - t.line);
         if (n <= 0) return { u };
 
         const newLine = t.line + n;
-        // cumulative integer formula: 30 taps ka total hamesha exact ROUND_REWARD
         const credit = Math.floor(newLine * ROUND_REWARD / TAP_TARGET) - Math.floor(t.line * ROUND_REWARD / TAP_TARGET);
         const completed = newLine >= TAP_TARGET;
 
@@ -767,9 +769,6 @@ app.post('/api/task', auth, wrap(async (req, res) => {
 }));
 
 // ---------- WATCH ADS: start / claim ----------
-// start: user "Open" dabata hai -> one-time token milta hai + server timer shuru (AD_MIN_WATCH_MS = 15s).
-// claim: ad poora dekhne ke baad "Claim" -> token tabhi consume hota hai jab 15s guzar chuke hon.
-// Claim ke baad koi cooldown nahi: next ad foran open ho sakta hai.
 app.post('/api/ad/start', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
@@ -795,8 +794,6 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
     if (guard) return res.json({ ok: false, error: guard });
 
     const now = Date.now();
-    // Token tabhi consume hoga jab Open ke baad kam az kam AD_MIN_WATCH_MS guzar chuka ho
-    // (jaldi back aakar claim karne par reward nahi milta). Cooldown nahi hai.
     const done = await User.findOneAndUpdate(
         {
             id: u.id,
@@ -905,7 +902,6 @@ app.post('/api/proof/claim', auth, wrap(ytClaim));
 // ---------- WITHDRAW (BabyDoge BEP-20: manual wallet address) ----------
 const adminButtons = reqId => ({ inline_keyboard: [[{ text: '✅ Approve', callback_data: `approve_${reqId}` }, { text: '❌ Reject', callback_data: `reject_${reqId}` }]] });
 
-// Admin ko naya withdraw request: user ke total referrals + total withdrawn ke saath
 async function notifyAdminRequest(reqId, user, amt, address) {
     let st = '';
     try { st = '\n' + statsLine(await userStats(user.id)); } catch (e) { console.log('userStats error:', e.message); }
@@ -929,13 +925,11 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.json({ ok: false, error: 'Invalid BEP-20 wallet address!' });
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW) return res.json({ ok: false, error: `Minimum withdrawal is ${fmtD(MIN_WITHDRAW)} ${COIN}!` });
 
-    // Kam az kam MIN_REFS VERIFIED referrals zaroori (0 referral par withdraw nahi)
     const refCount = await User.countDocuments({ referredBy: u.id, isVerified: true });
     if (refCount < MIN_REFS) {
         return res.json({ ok: false, error: `You need at least ${MIN_REFS} verified referrals to withdraw. You have ${refCount}.` });
     }
 
-    // Kam az kam MIN_ADS Watch-Ads (claimed) zaroori
     const adsDone = Number(u.adsWatched) || 0;
     if (adsDone < MIN_ADS) {
         return res.json({ ok: false, error: `Watch at least ${MIN_ADS} ads before withdraw. You watched ${adsDone}.` });
@@ -944,8 +938,6 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
-    // WALLET LOCK HATA DIYA: user har withdraw par koi bhi BEP-20 wallet use kar sakta hai.
-    // Last used wallet sirf admin ki info ke liye save hota hai (koi restriction nahi).
     try { await User.updateOne({ id: u.id }, { $set: { wallet: address.toLowerCase() } }); } catch (e) { /* ignore */ }
 
     const reqId = 'wd_' + crypto.randomBytes(6).toString('hex');
@@ -976,8 +968,6 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     }
 
     const view = await userView(upd);
-
-    // Request hamesha admin ke paas jati hai. Payment tab hoti hai jab admin Approve dabaye.
     res.json({ ok: true, data: view });
     notifyAdminRequest(reqId, u, amt, address).catch(e => console.log('notifyAdminRequest error:', e.message));
 }));
@@ -995,7 +985,6 @@ async function markPaid(pr, txHash) {
     sendMsg(pr.userId, `✅ Your withdrawal of <b>${fmtD(pr.amount)} ${COIN}</b> has been paid!` +
         (txHash ? `\n🔗 <a href="https://bscscan.com/tx/${esc(txHash)}">View transaction</a>` : ''));
 
-    // Auto payment proof: channel me username + ID + amount + address post hota hai
     const uname = paidUser && paidUser.username ? paidUser.username : 'User';
     sendMsg(PAYMENT_CHANNEL,
         `✅ <b>New Payment Sent!</b>\n\n` +
@@ -1013,7 +1002,6 @@ async function resolveWithdraw(reqId, approve) {
     if (!pr) return { ok: false, message: 'Request already handled / not found' };
 
     if (approve) {
-        // Manual system: admin pehle khud payment bhejta hai, phir Approve dabata hai (status PAID ho jata hai)
         await markPaid({ reqId: String(reqId), userId: pr.userId, amount: pr.amount, address: pr.address }, null);
     } else {
         await User.updateOne(
@@ -1078,7 +1066,6 @@ app.post('/api/webhook', async (req, res) => {
                     [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
                     [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }]
                 ];
-                // Image/GIF + welcome text + buttons
                 await sendWelcome(chatId, { inline_keyboard: kb });
             } else if (text === '/admin' && chatId === ADMIN_ID) {
                 await sendMsg(chatId, '👑 <b>BabyDoge TapFi Admin</b>',
@@ -1111,6 +1098,63 @@ app.post('/api/webhook', async (req, res) => {
         console.log('Webhook error:', e);
     }
 });
+
+// ---------- AUTO MESSAGES SCHEDULER ----------
+// Har minute check: agar nextAt guzar gaya ho to agli line bot start karne wale sab (non-banned) users ko jati hai.
+// Atomic claim se ek waqt mein sirf ek hi batch chalta hai. Saari 100 lines bhej di jaayein to ruk jata hai.
+let autoBusy = false;
+
+async function initAutoState() {
+    // Pehli baar: doc banao, pehli line ek gap ke baad jayegi
+    await AutoState.updateOne(
+        { _id: 'main' },
+        { $setOnInsert: { index: 0, nextAt: Date.now() + pickGap() } },
+        { upsert: true }
+    );
+}
+
+async function autoTick() {
+    if (!AUTO_ENABLED || autoBusy || !dbReady()) return;
+    autoBusy = true;
+    try {
+        const now = Date.now();
+        // Atomic claim: ek waqt mein sirf ek hi line claim hogi
+        const st = await AutoState.findOneAndUpdate(
+            { _id: 'main', nextAt: { $lte: now }, index: { $lt: AUTO_MSGS.length } },
+            { $inc: { index: 1 }, $set: { nextAt: now + pickGap() } },
+            { new: true }
+        );
+        if (!st) return;   // abhi time nahi hua, ya saari lines ho chuki
+
+        const msg = AUTO_MSGS[st.index - 1];
+        // Bot start karne wale sab users (verified ho ya na ho), jo banned nahi hain
+        const users = await User.find({ isBanned: false }, { id: 1 }).lean();
+
+        let ok = 0, fail = 0;
+        for (const u of users) {
+            const r = await sendMsg(u.id, msg, undefined, false);
+            if (r && r.ok) ok++; else fail++;
+            await sleep(50);   // Telegram limit (30 msg/sec) se neeche
+        }
+        console.log(`📣 Auto message ${st.index}/${AUTO_MSGS.length} sent: ${ok} ok, ${fail} failed`);
+    } catch (e) {
+        console.log('Auto message error:', e.message);
+    } finally {
+        autoBusy = false;
+    }
+}
+
+function startAutoScheduler() {
+    if (!AUTO_ENABLED) {
+        console.log('⏸ Auto messages disabled (AUTO_MSG_ENABLED=false)');
+        return;
+    }
+    const init = () => initAutoState().catch(e => console.log('Auto init error:', e.message));
+    if (dbReady()) init();
+    else mongoose.connection.once('open', init);
+    setInterval(autoTick, 60 * 1000).unref();
+    console.log(`⏰ Auto messages scheduler started (${AUTO_MSGS.length} msgs, gap ${AUTO_GAPS_MIN.join('/')} min)`);
+}
 
 // ---------- ADMIN PANEL ----------
 
@@ -1256,7 +1300,6 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
     const rwAds = totalAds * AD_REWARD;
     const pendingAmt = pending.reduce((t, r) => t + (Number(r.amount) || 0), 0);
     // Tap + Daily + Admin adds: seedha track nahi hota, isliye hisaab se nikala:
-    // (users ka balance + paid out + pending withdraw) - baaki sab rewards
     const rwTap = Math.max(0, (Number(s.bal) || 0) + (Number(s.paid) || 0) + pendingAmt - rwTasks - rwRefs - rwJoin - rwAds);
     const rwAll = rwTasks + rwRefs + rwJoin + rwAds + rwTap;
     const whi = await tg('getWebhookInfo', {});
@@ -1453,6 +1496,9 @@ app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'Not foun
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {
     console.log(`Server running on port ${PORT}`);
+
+    startAutoScheduler();
+
     if (PUBLIC_URL.startsWith('https://')) {
         const r = await tg('setWebhook', {
             url: `${PUBLIC_URL}/api/webhook`,
