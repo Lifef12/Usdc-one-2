@@ -2,15 +2,10 @@ const express = require('express');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const path = require('path');
-const fs = require('fs');
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-
-// Koi bhi unexpected error server ko crash na kare (crash = Render restart = 502 Bad Gateway)
-process.on('unhandledRejection', e => console.log('unhandledRejection:', e && e.message ? e.message : e));
-process.on('uncaughtException', e => console.log('uncaughtException:', e && e.message ? e.message : e));
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const ADMIN_ID = String(process.env.ADMIN_ID || '6959332288');
@@ -90,21 +85,6 @@ const WELCOME_TEXT = 'Hello, welcome to <b>BabyDoge TapFi</b>! 🐶 Get ready fo
     'Build your team and boost your daily earnings!\n\n' +
     '🔥 <b>Let\'s earn with BabyDoge TapFi!</b>';
 
-// ---------- AUTO MESSAGES (users ko active rakhne ke liye) ----------
-// auto_messages.txt (server.js ke saath wale folder me): har line = ek message. Ek ke baad ek, order me, khatam hone par dobara shuru.
-// Do messages ke beech gap random: 60 min / 80 min / 120 min.
-const AUTO_DELAYS_MIN = [60, 80, 120];
-const AUTO_BUTTON_TEXT = '🐶 Open BabyDoge TapFi';
-let AUTO_MSGS = [];
-try {
-    AUTO_MSGS = fs.readFileSync(path.join(__dirname, 'auto_messages.txt'), 'utf8')
-        .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    console.log('📨 Auto messages loaded:', AUTO_MSGS.length);
-} catch (e) {
-    console.log('⚠️ auto_messages.txt not found - auto messages disabled:', e.message);
-}
-const pickDelay = () => AUTO_DELAYS_MIN[crypto.randomInt(AUTO_DELAYS_MIN.length)] * 60 * 1000;
-
 // ---------- DATABASE (server band nahi hota, DB connect na ho to retry karta hai) ----------
 async function connectDB() {
     try {
@@ -125,7 +105,6 @@ const UserSchema = new mongoose.Schema({
     balance: { type: Number, default: 0 },            // micro-units (integer)
     isVerified: { type: Boolean, default: false },
     isBanned: { type: Boolean, default: false },
-    botBlocked: { type: Boolean, default: false },    // user ne bot block kiya: auto messages is ko nahi jate
     deviceOk: { type: Boolean, default: false },      // admin ne allow kiya: fingerprint/IP matching se block nahi hoga
     tasks: {
         tg2: { type: Boolean, default: false },
@@ -159,18 +138,6 @@ const UserSchema = new mongoose.Schema({
 // Team list / purane referrals dhoondne ke liye
 UserSchema.index({ referredBy: 1 });
 const User = mongoose.model('User', UserSchema);
-
-// Auto messages ki state (restart / sleep ke baad bhi yaad rehti hai)
-const AutoState = mongoose.model('AutoState', new mongoose.Schema({
-    key: { type: String, required: true, unique: true },
-    enabled: { type: Boolean, default: true },
-    idx: { type: Number, default: 0 },            // agla message kaun sa jayega
-    nextAt: { type: Number, default: 0 },         // agla message kab jayega
-    lastAt: { type: Number, default: 0 },
-    lastSent: { type: Number, default: 0 },
-    lastBlocked: { type: Number, default: 0 },
-    lastFailed: { type: Number, default: 0 }
-}));
 
 // ONE-TIME FIX: purane users jinki referrals / withdrawals field array nahi hai ("Cannot apply $pull to a non-array value" error)
 // + AD FIX: purane users ke documents me ad fields (adLastClaim, adTokAt, adsWatched, adTok) hi nahi the.
@@ -645,56 +612,6 @@ async function creditPendingForReferrer(refId) {
     for (const k of kids) if (!have.has(k.id)) await creditReferral(k.id);
 }
 
-// ---------- AUTO MESSAGES ENGINE ----------
-let autoRunning = false;
-
-// force=true: admin "Send next now" (time ka intezar nahi). Normal: sirf jab nextAt aa jaye aur ON ho.
-async function autoTick(force) {
-    if (autoRunning || !dbReady() || !AUTO_MSGS.length) return { ok: false, message: autoRunning ? 'Already sending' : 'Not ready (no messages / database)' };
-    autoRunning = true;
-    try {
-        // Pehli baar: sirf schedule banao (server start hote hi sab ko message nahi jata)
-        const st = await AutoState.findOneAndUpdate(
-            { key: 'main' },
-            { $setOnInsert: { nextAt: Date.now() + pickDelay() } },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
-        );
-        if (!force && (!st.enabled || st.nextAt > Date.now())) return { ok: false, message: 'Not due yet' };
-
-        const idx = st.idx % AUTO_MSGS.length;
-        const text = AUTO_MSGS[idx];
-        // Send shuru karne se PEHLE state aage badha do (restart par same message dobara nahi jayega)
-        await AutoState.updateOne({ key: 'main' }, { $set: { idx: (idx + 1) % AUTO_MSGS.length, nextAt: Date.now() + pickDelay(), lastAt: Date.now() } });
-
-        const ids = (await User.find({ isBanned: false, botBlocked: { $ne: true } }, { id: 1 }).lean()).map(u => u.id);
-        const kb = { inline_keyboard: [[{ text: AUTO_BUTTON_TEXT, url: `https://t.me/${BOT_USERNAME}` }]] };
-        let sent = 0, blocked = 0, failed = 0;
-        console.log(`📨 Auto message #${idx + 1}/${AUTO_MSGS.length} -> ${ids.length} users`);
-
-        for (const id of ids) {
-            let r = await sendMsg(id, text, kb, false);
-            if (!r.ok && r.error_code === 429) {
-                await sleep(((r.parameters && r.parameters.retry_after) || 5) * 1000 + 500);
-                r = await sendMsg(id, text, kb, false);
-            }
-            if (r.ok) sent++;
-            else if (r.error_code === 403 || /blocked|deactivated|chat not found|user is deleted/i.test(r.description || '')) {
-                blocked++;
-                await User.updateOne({ id }, { $set: { botBlocked: true } }).catch(() => {});
-            } else failed++;
-            await sleep(50);   // ~20 msgs/sec (Telegram limit 30/sec)
-        }
-        await AutoState.updateOne({ key: 'main' }, { $set: { lastSent: sent, lastBlocked: blocked, lastFailed: failed } });
-        console.log(`📨 Auto message done: sent ${sent}, blocked ${blocked}, failed ${failed}`);
-        return { ok: true, message: `Sent ${sent}, blocked ${blocked}, failed ${failed}` };
-    } catch (e) {
-        console.log('Auto message error:', e.message);
-        return { ok: false, message: e.message };
-    } finally {
-        autoRunning = false;
-    }
-}
-
 // CORS: mini app kisi bhi host se khule, API calls kaam karein
 app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -709,7 +626,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v9-automsg' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v8-multiwallet' }));
 
 // ---------- USER API ----------
 
@@ -1141,14 +1058,13 @@ app.post('/api/webhook', async (req, res) => {
                 const name = displayName(msg.from);
                 let user;
                 try {
-                    // botBlocked:false -> user ne bot wapas start kiya, auto messages dobara jayenge
                     user = await User.findOneAndUpdate(
                         { id: chatId },
-                        { $set: { username: name, botBlocked: false } },
+                        { $set: { username: name } },
                         { upsert: true, new: true, setDefaultsOnInsert: true }
                     );
                 } catch (e) {
-                    if (e && e.code === 11000) user = await User.findOneAndUpdate({ id: chatId }, { $set: { username: name, botBlocked: false } }, { new: true });
+                    if (e && e.code === 11000) user = await User.findOneAndUpdate({ id: chatId }, { $set: { username: name } }, { new: true });
                     else throw e;
                 }
                 // Referrer sirf link hota hai (bonus nahi). Bonus verification success par milta hai.
@@ -1313,7 +1229,7 @@ app.get('/admin/logout', (req, res) => {
 });
 
 app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
-    const [totalUsers, verified, pending, agg, autoSt, blockedUsers] = await Promise.all([
+    const [totalUsers, verified, pending, agg] = await Promise.all([
         User.countDocuments(),
         User.countDocuments({ isVerified: true }),
         PendingRequest.find({}).sort({ _id: -1 }),
@@ -1327,9 +1243,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
             yt2: { $sum: { $cond: ['$tasks.yt2', 1, 0] } },
             join: { $sum: { $cond: ['$joinBonus', 1, 0] } },
             refs: { $sum: { $cond: [{ $isArray: '$referrals' }, { $size: '$referrals' }, 0] } }
-        } }]),
-        AutoState.findOne({ key: 'main' }).lean(),
-        User.countDocuments({ botBlocked: true })
+        } }])
     ]);
     const s = agg[0] || { bal: 0, paid: 0, ads: 0, tg2: 0, yt1: 0, yt2: 0, join: 0, refs: 0 };
     const totalAds = Number(s.ads) || 0;
@@ -1366,7 +1280,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 <p>👤 <b>${esc(found.username)}</b> | ID: <code>${esc(found.id)}</code></p>
 <p>💰 Balance: <b>${fmtD(found.balance)} ${COIN}</b> | 📤 Total Withdrawn: <b>${fmtD(found.totalWithdrawn)} ${COIN}</b></p>
 <p>✅ Verified: ${found.isVerified ? 'Yes' : 'No'} | 🚫 Banned: ${found.isBanned ? 'Yes' : 'No'} | 👥 Referrals (verified): ${fs.refs} | Referred by: ${esc(found.referredBy || 'Direct')} | Ref credited: ${found.refCredited ? 'Yes' : 'No'} | Device allowed: ${found.deviceOk ? 'Yes' : 'No'}</p>
-<p>👆 Today's lines: ${ts.done} / ${ROUNDS_PER_DAY} | 🎬 Ads watched: ${Number(found.adsWatched) || 0} | 🏦 Last wallet: <code>${esc(found.wallet || 'not linked')}</code> | 🔕 Bot blocked: ${found.botBlocked ? 'Yes' : 'No'}</p>
+<p>👆 Today's lines: ${ts.done} / ${ROUNDS_PER_DAY} | 🎬 Ads watched: ${Number(found.adsWatched) || 0} | 🏦 Last wallet: <code>${esc(found.wallet || 'not linked')}</code></p>
 <div class="row"><input type="number" step="any" id="amt" placeholder="Amount (${COIN})">
 <button class="b g" data-act="bal" data-do="add" data-uid="${esc(found.id)}">+ Add</button>
 <button class="b r" data-act="bal" data-do="cut" data-uid="${esc(found.id)}">- Cut</button>
@@ -1382,17 +1296,6 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
     }
 
     const payInfo = 'Withdrawals: <b>Manual</b> (pehle payment bhejo, phir Approve dabao)';
-
-    // ---- Auto messages card ----
-    const autoOn = !autoSt || autoSt.enabled !== false;
-    const nextMin = autoSt && autoSt.nextAt ? Math.max(0, Math.round((autoSt.nextAt - Date.now()) / 60000)) : null;
-    const autoIdx = autoSt ? (autoSt.idx % Math.max(1, AUTO_MSGS.length)) : 0;
-    const autoCard = `<div class="card"><h3>🤖 Auto Messages</h3>
-<p style="font-size:13px;line-height:1.8">Status: <b style="color:${autoOn ? '#22c55e' : '#ef4444'}">${autoOn ? 'ON' : 'OFF'}</b> | Messages loaded: <b>${AUTO_MSGS.length}</b> | Gap: <b>${AUTO_DELAYS_MIN.join(' / ')} min</b> (random)<br>
-Next message: <b>#${autoIdx + 1}</b> in about <b>${nextMin === null ? '-' : nextMin + ' min'}</b><br>
-Last send: ${autoSt && autoSt.lastAt ? `sent <b>${autoSt.lastSent || 0}</b>, blocked <b>${autoSt.lastBlocked || 0}</b>, failed <b>${autoSt.lastFailed || 0}</b>` : 'none yet'} | Users who blocked bot: <b>${blockedUsers}</b></p>
-${AUTO_MSGS.length ? '' : '<p style="color:#ef4444;font-size:12px">auto_messages.txt nahi mili. Isko server.js ke saath wale folder me rakho.</p>'}
-<div class="row"><button class="b ${autoOn ? 'r' : 'g'}" data-act="autotog">${autoOn ? 'Turn OFF' : 'Turn ON'}</button><button class="b" data-act="autosend">Send next now</button></div></div>`;
 
     res.send(`<!DOCTYPE html><html><head><title>BabyDoge TapFi Admin</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#19f5a5;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
@@ -1414,7 +1317,6 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="st"><small>Pending Requests</small><div>${pending.length}</div></div>
 <div class="st"><small>🎬 Total Ads Watched</small><div>${totalAds.toLocaleString('en-US')}</div></div>
 <div class="st"><small>Ads Reward Given</small><div>${fmtD(totalAds * AD_REWARD)} ${COIN}</div></div></div>
-${autoCard}
 <div class="card"><h3>📊 Rewards Given (by source)</h3>
 <table>
 <tr><th>Source</th><th>Count</th><th>Total</th></tr>
@@ -1441,8 +1343,6 @@ else if(a==='wal'){if(!confirm('Unlink wallet for this user?'))return;d=await po
 else if(a==='rep'){if(!confirm('Repair all missed referrals?'))return;d=await post('/admin/repairrefs',{})}
 else if(a==='cref'){d=await post('/admin/creditref',{userId:b.dataset.uid})}
 else if(a==='allowdev'){if(!confirm('Allow this user (skip fingerprint/IP matching)?'))return;d=await post('/admin/allowdevice',{userId:b.dataset.uid})}
-else if(a==='autotog'){d=await post('/admin/autotoggle',{})}
-else if(a==='autosend'){if(!confirm('Send the next auto message to all users right now?'))return;d=await post('/admin/autosend',{})}
 else if(a==='msg'){const message=document.getElementById('smsg').value;if(!message)return;d=await post('/admin/msg',{userId:b.dataset.uid,message})}
 else if(a==='bc'){const message=document.getElementById('bc').value;if(!message)return;if(!confirm('Send to all users?'))return;d=await post('/admin/broadcast',{message})}
 if(a!=='msg'&&a!=='bc')location.reload()});
@@ -1545,60 +1445,28 @@ app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
     }
 }));
 
-// Auto messages ON / OFF
-app.post('/admin/autotoggle', checkAdmin, wrap(async (req, res) => {
-    const st = await AutoState.findOneAndUpdate(
-        { key: 'main' },
-        { $setOnInsert: { nextAt: Date.now() + pickDelay() } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-    const enabled = !st.enabled;
-    const set = { enabled };
-    if (enabled) set.nextAt = Date.now() + pickDelay();   // ON karne par naya timer
-    await AutoState.updateOne({ key: 'main' }, { $set: set });
-    res.json({ ok: true, message: enabled ? 'Auto messages ON' : 'Auto messages OFF' });
-}));
-
-// Agla auto message abhi bhej do (timer ke intezar ke bina)
-app.post('/admin/autosend', checkAdmin, wrap(async (req, res) => {
-    if (!AUTO_MSGS.length) return res.json({ ok: false, message: 'auto_messages.txt not loaded' });
-    if (autoRunning) return res.json({ ok: false, message: 'An auto message is already being sent.' });
-    res.json({ ok: true, message: 'Sending started. It runs in background (a few minutes for all users).' });
-    autoTick(true).catch(e => console.log('autosend error:', e.message));
-}));
-
 // Unknown /api path: HTML ki jagah JSON 404
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
 
 // ---------- START ----------
 
 const PORT = process.env.PORT || 3000;
-const server = app.listen(PORT, async () => {
+app.listen(PORT, async () => {
     console.log(`Server running on port ${PORT}`);
-
-    // Auto messages scheduler: har 30 second check (time aane par hi bhejta hai)
-    setInterval(() => { autoTick(false).catch(e => console.log('autoTick error:', e.message)); }, 30 * 1000).unref();
-
     if (PUBLIC_URL.startsWith('https://')) {
         const r = await tg('setWebhook', {
             url: `${PUBLIC_URL}/api/webhook`,
             secret_token: WEBHOOK_SECRET,
-            allowed_updates: ['message', 'callback_query'],
-            max_connections: 40
+            allowed_updates: ['message', 'callback_query']
         });
         console.log(r.ok ? '✅ Telegram webhook set' : '❌ Webhook failed', r.description || '');
 
-        // KEEP-ALIVE: Render free server 15 min idle par so jata hai (cold start = 502 Bad Gateway / 30-50s loading).
-        // Har 4 minute me apne aap ko ping karte hain taake server jaagta rahe.
+        // KEEP-ALIVE: Render free server 15 min idle par so jata hai (cold start = 30-50s loading).
+        // Har 10 minute me apne aap ko ping karte hain taake server jaagta rahe.
         setInterval(() => {
             fetch(PUBLIC_URL + '/health', { signal: AbortSignal.timeout(10000) }).catch(() => {});
-        }, 4 * 60 * 1000).unref();
+        }, 10 * 60 * 1000).unref();
     } else {
         console.log('⚠️ PUBLIC_URL (https) not set - webhook not configured.');
     }
 });
-
-// 502 FIX: Render ka proxy connection purane (idle) socket par request bhejta hai jo Node ne band kar diya hota hai.
-// Node ka default keepAliveTimeout 5s hai, proxy se zyada rakhna zaroori hai.
-server.keepAliveTimeout = 120 * 1000;
-server.headersTimeout = 125 * 1000;
