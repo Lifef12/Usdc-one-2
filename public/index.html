@@ -261,6 +261,45 @@ input:focus{background:#fffbe0}
 .ad-btn:active{transform:translate(3px,3px);box-shadow:none}
 .ad-btn.claim{background:var(--y);color:var(--ink)}
 .ad-btn.off{background:#e6e2f2;color:var(--mu);box-shadow:none;cursor:not-allowed}
+
+/* =====================================================
+   3D THEME (design same, sirf depth / 3D effects)
+   ===================================================== */
+body::before{content:"";position:fixed;left:-50%;bottom:0;width:200%;height:55%;z-index:0;pointer-events:none;background:linear-gradient(rgba(20,16,43,.22) 1px,transparent 1px) 0 0/50px 50px,linear-gradient(90deg,rgba(20,16,43,.22) 1px,transparent 1px) 0 0/50px 50px;transform:perspective(380px) rotateX(64deg);transform-origin:bottom;-webkit-mask-image:linear-gradient(to top,#000 5%,transparent 85%);mask-image:linear-gradient(to top,#000 5%,transparent 85%);animation:d3grid 4s linear infinite}
+@keyframes d3grid{to{background-position:0 50px,50px 0}}
+.app{position:relative;z-index:1}
+#d3bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;perspective:900px}
+.cube{position:absolute;left:var(--x);top:var(--y);width:var(--s);height:var(--s);transform-style:preserve-3d;animation:d3spin var(--t) linear infinite}
+.cube i{position:absolute;inset:0;border:2px solid var(--ink);background:var(--c);opacity:.9}
+.cube i:nth-child(1){transform:translateZ(calc(var(--s)/2))}
+.cube i:nth-child(2){transform:rotateY(180deg) translateZ(calc(var(--s)/2))}
+.cube i:nth-child(3){transform:rotateY(90deg) translateZ(calc(var(--s)/2))}
+.cube i:nth-child(4){transform:rotateY(-90deg) translateZ(calc(var(--s)/2))}
+.cube i:nth-child(5){transform:rotateX(90deg) translateZ(calc(var(--s)/2))}
+.cube i:nth-child(6){transform:rotateX(-90deg) translateZ(calc(var(--s)/2))}
+@keyframes d3spin{from{transform:translateY(0) rotateX(0) rotateY(0)}50%{transform:translateY(-24px) rotateX(180deg) rotateY(180deg)}to{transform:translateY(0) rotateX(360deg) rotateY(360deg)}}
+
+/* cards / blocks */
+.blk,.card,.lvl,.ad-card,.seg{box-shadow:var(--sh),0 14px 22px -8px rgba(20,16,43,.35),inset 0 2px 0 rgba(255,255,255,.6),inset 0 -3px 0 rgba(20,16,43,.08)}
+.tile,.chip,.tod,.live-pill{box-shadow:0 4px 0 var(--ink),0 10px 14px -6px rgba(20,16,43,.35),inset 0 2px 0 rgba(255,255,255,.6)}
+
+/* buttons */
+.btn,.ad-btn,.max-btn,.trx-copy-btn{position:relative;box-shadow:0 5px 0 var(--ink),0 10px 14px -4px rgba(20,16,43,.35),inset 0 3px 0 rgba(255,255,255,.55),inset 0 -3px 0 rgba(20,16,43,.12);transition:transform .08s,box-shadow .08s}
+.btn:active,.ad-btn:active,.max-btn:active,.trx-copy-btn:active{transform:translateY(5px);box-shadow:0 0 0 var(--ink),inset 0 2px 0 rgba(20,16,43,.15)}
+.btn:disabled,.btn-disabled,.ad-btn.off{box-shadow:0 2px 0 rgba(20,16,43,.4)}
+
+/* bottom nav */
+.bottom-nav div{box-shadow:0 6px 0 var(--ink),0 14px 20px rgba(20,16,43,.35),inset 0 2px 0 rgba(255,255,255,.6)}
+.nav-item.active{box-shadow:inset 0 0 0 2px var(--ink),0 3px 0 var(--ink),inset 0 2px 0 rgba(255,255,255,.6)}
+.nav-item:active{transform:translateY(3px) scale(.95)}
+
+/* 3D coin (click par tilt hota hai) */
+.core{perspective:700px}
+.coin{transform-style:preserve-3d;transform:rotateX(var(--crx,0deg)) rotateY(var(--cry,0deg));background:radial-gradient(circle at 30% 25%,#fff3a8,var(--y) 55%,#e0a800);box-shadow:0 1px 0 #b98a00,0 2px 0 #b98a00,0 3px 0 #b98a00,0 4px 0 #b98a00,0 5px 0 #b98a00,0 6px 0 #b98a00,0 7px 0 var(--ink),0 8px 0 var(--ink),0 20px 26px rgba(20,16,43,.45);transition:transform .12s,box-shadow .12s}
+.coin:active{transform:translateY(8px) rotateX(var(--crx,0deg)) rotateY(var(--cry,0deg));box-shadow:0 1px 0 var(--ink),0 6px 10px rgba(20,16,43,.4)}
+.core.locked .coin{background:#cfcadf;box-shadow:0 6px 0 #8f8aa3,0 14px 18px rgba(20,16,43,.3)}
+.coin img{box-shadow:inset 0 4px 8px rgba(20,16,43,.25)}
+.fx{box-shadow:0 3px 0 var(--ink)}
 </style>
 </head>
 <body>
@@ -414,7 +453,7 @@ input:focus{background:#fffbe0}
     <div class="bento">
       <div class="tile t-daily"><div class="tile-ic"><i class="fa-solid fa-calendar-day"></i></div><b id="rw-day">1M</b><span>per day</span></div>
       <div class="tile t-refer"><div class="tile-ic"><i class="fa-solid fa-user-plus"></i></div><b id="rw-ref">7M</b><span>per friend</span></div>
-      <div class="tile t-wd"><div class="tile-ic"><i class="fa-solid fa-arrow-up-from-bracket"></i></div><b id="tile-minwd">160M</b><span>min cash out</span></div>
+      <div class="tile t-wd"><div class="tile-ic"><i class="fa-solid fa-arrow-up-from-bracket"></i></div><b id="tile-minwd">100M</b><span>min cash out</span></div>
     </div>
     <div class="quick">
       <button class="btn btn-green" onclick="switchTab('tasks')"><i class="fa-solid fa-gift"></i> Free BabyDoge</button>
@@ -486,11 +525,11 @@ input:focus{background:#fffbe0}
 
     <div class="card">
       <div class="wd-title">Withdraw BabyDoge</div>
-      <div class="wd-net" id="wd-net-txt">Network: BNB Smart Chain (BEP20) · Minimum 160M BabyDoge</div>
+      <div class="wd-net" id="wd-net-txt">Network: BNB Smart Chain (BEP20) · Minimum 100M BabyDoge</div>
 
       <div class="wd-notice">Enter your Baby Doge BEP20 wallet address (Trust Wallet or any supported exchange wallet). You can use a different wallet each time.</div>
 
-      <div class="wd-input"><i class="fa-solid fa-coins"></i><input type="number" id="withdraw-amount" placeholder="Amount (min 160,000,000)" min="160000000" step="1" inputmode="decimal"><button type="button" class="max-btn" onclick="setMaxWithdraw()">MAX</button></div>
+      <div class="wd-input"><i class="fa-solid fa-coins"></i><input type="number" id="withdraw-amount" placeholder="Amount (min 100,000,000)" min="100000000" step="1" inputmode="decimal"><button type="button" class="max-btn" onclick="setMaxWithdraw()">MAX</button></div>
       <div class="manual-box">
         <input type="text" id="manual-addr" placeholder="Your BEP20 wallet address (0x...)" autocomplete="off" autocapitalize="off" spellcheck="false">
       </div>
@@ -536,7 +575,7 @@ const API_BASE = 'https://usdc-one-2.onrender.com';   // Render server
 const BOT_USERNAME = 'BabydogeTapfiTg_Bot';
 const COOLDOWN = 24 * 3600 * 1000;
 const DAILY_REWARD = 1000000;   // BabyDoge per day (tap)
-const MIN_WITHDRAW = 160000000;  // 160M BabyDoge (server /api/me se bhi aata hai: S.rules)
+const MIN_WITHDRAW = 100000000;  // 100M BabyDoge (server /api/me se bhi aata hai: S.rules)
 const MIN_REFS = 4;             // withdraw ke liye kam az kam 4 verified referrals (server bhi check karta hai)
 const MIN_ADS = 4;              // withdraw ke liye kam az kam 4 ads (server bhi check karta hai)
 const AD_MIN_WATCH = 15000;     // ad ka poora time (15s). Isse pehle Claim nahi milta (server bhi check karta hai)
@@ -632,7 +671,7 @@ async function mockApi(path, body) {
             if (!MOCK.proof || MOCK.proof.task !== body.taskId) return bad('Submit the task first');
             MOCK.tasks[body.taskId] = true; MOCK.proof = null; MOCK.balance += 5000000; return ok();
         case '/api/withdraw':
-            if (!body.amount || body.amount < MIN_WITHDRAW) return bad('Minimum withdrawal is 160M BabyDoge');
+            if (!body.amount || body.amount < MIN_WITHDRAW) return bad('Minimum withdrawal is 100M BabyDoge');
             if (MOCK.referrals.length < MIN_REFS) return bad('You need at least ' + MIN_REFS + ' verified referrals to withdraw. You have ' + MOCK.referrals.length + '.');
             if (body.amount > MOCK.balance) return bad('Insufficient balance');
             if (!/^0x[a-fA-F0-9]{40}$/.test(body.address || '')) return bad('Invalid wallet');
@@ -1613,6 +1652,31 @@ async function requestWithdraw() {
     showToast('Withdrawal request submitted!');
     document.getElementById('withdraw-amount').value = '';
 }
+
+/* =====================================================
+   3D EXTRAS: floating cubes background + coin tilt on click
+   ===================================================== */
+(function () {
+    const bg = document.createElement('div'); bg.id = 'd3bg';
+    const cols = ['#ffd43b', '#ff8fc0', '#7af0bd', '#8ccfff'];
+    for (let i = 0; i < 7; i++) {
+        const c = document.createElement('div'); c.className = 'cube';
+        const s = 28 + Math.random() * 36;
+        c.style.cssText = '--s:' + s + 'px;--x:' + (Math.random() * 92) + '%;--y:' + (Math.random() * 70) + '%;--t:' + (14 + Math.random() * 14) + 's;--c:' + cols[i % 4];
+        c.innerHTML = '<i></i><i></i><i></i><i></i><i></i><i></i>';
+        bg.appendChild(c);
+    }
+    document.body.prepend(bg);
+    const coin = document.getElementById('tap-coin');
+    coin.addEventListener('pointerdown', e => {
+        const r = coin.getBoundingClientRect();
+        coin.style.setProperty('--crx', (-((e.clientY - r.top) / r.height - .5) * 28) + 'deg');
+        coin.style.setProperty('--cry', (((e.clientX - r.left) / r.width - .5) * 28) + 'deg');
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(v => coin.addEventListener(v, () => {
+        coin.style.setProperty('--crx', '0deg'); coin.style.setProperty('--cry', '0deg');
+    }));
+})();
 
 // App start (sab functions aur constants ke baad)
 startApp();
