@@ -12,7 +12,7 @@
 <style>
 :root{--bg:#e4dcff;--ink:#14102b;--y:#ffd43b;--p:#ff8fc0;--m:#7af0bd;--s:#8ccfff;--w:#fff;--mu:#62597f;--bad:#e03a5a;--bd:2px solid var(--ink);--sh:4px 4px 0 var(--ink);--or:#14102b;--ok:#7af0bd}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg);background-image:radial-gradient(rgba(20,16,43,.35) 1px,transparent 1.2px);background-size:20px 20px;color:var(--ink);min-height:100dvh;display:flex;justify-content:center;font-variant-numeric:tabular-nums;font-size:15px;user-select:none;-webkit-user-select:none;overflow-x:hidden}
+body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg);background-image:radial-gradient(circle at 18% 12%,rgba(255,255,255,.75),transparent 32%),radial-gradient(circle at 88% 55%,rgba(255,212,59,.32),transparent 36%),radial-gradient(rgba(20,16,43,.35) 1px,transparent 1.2px);background-size:100% 100%,100% 100%,20px 20px;color:var(--ink);min-height:100dvh;display:flex;justify-content:center;font-variant-numeric:tabular-nums;font-size:15px;user-select:none;-webkit-user-select:none;overflow-x:hidden}
 input,button{font-family:inherit;color:var(--ink)}
 input{user-select:text;-webkit-user-select:text}
 a{color:inherit}
@@ -265,19 +265,15 @@ input:focus{background:#fffbe0}
 /* =====================================================
    3D LOOK  (colours = original, sirf depth / 3D press)
    ===================================================== */
-body::before{content:"";position:fixed;left:-50%;bottom:0;width:200%;height:55%;z-index:0;pointer-events:none;background:linear-gradient(rgba(20,16,43,.22) 1px,transparent 1px) 0 0/50px 50px,linear-gradient(90deg,rgba(20,16,43,.22) 1px,transparent 1px) 0 0/50px 50px;transform:perspective(380px) rotateX(64deg);transform-origin:bottom;-webkit-mask-image:linear-gradient(to top,#000 5%,transparent 85%);mask-image:linear-gradient(to top,#000 5%,transparent 85%);animation:d3grid 4s linear infinite}
-@keyframes d3grid{to{background-position:0 50px,50px 0}}
+body::before{content:"";position:fixed;left:-50%;bottom:0;width:200%;height:60%;z-index:0;pointer-events:none;background:linear-gradient(rgba(20,16,43,.25) 2px,transparent 2px) 0 0/50px 50px,linear-gradient(90deg,rgba(20,16,43,.25) 2px,transparent 2px) 0 0/50px 50px;transform:perspective(380px) rotateX(64deg) translateY(0);transform-origin:bottom;-webkit-mask-image:linear-gradient(to top,#000 5%,transparent 85%);mask-image:linear-gradient(to top,#000 5%,transparent 85%);animation:d3grid 3s linear infinite;will-change:transform}
+@keyframes d3grid{to{transform:perspective(380px) rotateX(64deg) translateY(50px)}}
 .app{position:relative;z-index:1}
 
 /* shining 3D background (floating boxes removed) */
-body::after{content:"";position:fixed;inset:-20%;z-index:0;pointer-events:none;
-background:
-radial-gradient(circle at 20% 25%,rgba(255,255,255,.55),transparent 28%),
-radial-gradient(circle at 80% 70%,rgba(255,212,59,.35),transparent 30%),
-linear-gradient(115deg,transparent 40%,rgba(255,255,255,.55) 50%,transparent 60%);
-background-size:100% 100%,100% 100%,250% 100%;
-animation:d3shine 6s ease-in-out infinite}
-@keyframes d3shine{0%{background-position:0 0,0 0,150% 0}100%{background-position:0 0,0 0,-150% 0}}
+body::after{content:"";position:fixed;top:0;left:-100%;width:100%;height:100%;z-index:0;pointer-events:none;
+background:linear-gradient(115deg,transparent 38%,rgba(255,255,255,.55) 50%,transparent 62%);
+animation:d3shine 6s linear infinite;will-change:transform}
+@keyframes d3shine{from{transform:translate3d(0,0,0)}to{transform:translate3d(200%,0,0)}}
 
 /* cards: thicker 3D edge, same colours */
 .blk,.card,.lvl,.ad-card,.seg{box-shadow:4px 4px 0 var(--ink),0 14px 22px -8px rgba(20,16,43,.35)}
@@ -316,6 +312,43 @@ animation:d3shine 6s ease-in-out infinite}
 .nav-item.active i{background:var(--y);color:var(--ink);transform:translateY(-6px);box-shadow:0 4px 0 #b8941a,0 8px 16px rgba(255,212,59,.5)}
 .nav-item.active span{transform:translateY(-4px)}
 .nav-item span{transition:transform .2s}
+
+/* =====================================================
+   EXTRA 3D + SPEED
+   ===================================================== */
+html{-webkit-text-size-adjust:100%}
+.btn,.ad-btn,.max-btn,.trx-copy-btn,.nav-item,.coin,.seg button{touch-action:manipulation}
+
+/* cards: glossy top-light + deep layered edge */
+.blk,.card,.lvl,.ad-card{background-image:linear-gradient(155deg,rgba(255,255,255,.5),rgba(255,255,255,0) 42%,rgba(20,16,43,.08));
+box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(--ink),0 5px 0 var(--ink),0 6px 0 var(--ink),0 16px 22px -6px rgba(20,16,43,.4)}
+.tile{background-image:linear-gradient(160deg,rgba(255,255,255,.5),rgba(255,255,255,0) 50%);
+box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(--ink),0 10px 14px -4px rgba(20,16,43,.35)}
+.hero .big,.wd-bal{text-shadow:0 2px 0 rgba(255,255,255,.55),0 4px 0 rgba(20,16,43,.18)}
+
+/* buttons: glossy 3D block */
+.btn,.ad-btn,.max-btn,.trx-copy-btn{box-shadow:inset 0 2px 0 rgba(255,255,255,.6),inset 0 -3px 0 rgba(20,16,43,.14),0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(--ink),0 5px 0 var(--ink),0 6px 0 var(--ink),0 12px 14px -4px rgba(20,16,43,.4);transition:transform .05s,box-shadow .05s}
+.btn:active,.ad-btn:active,.max-btn:active,.trx-copy-btn:active{transform:translateY(6px);box-shadow:inset 0 2px 0 rgba(255,255,255,.4),0 0 0 var(--ink),0 2px 4px rgba(20,16,43,.3)}
+.btn:disabled,.btn-disabled,.ad-btn.off{box-shadow:0 3px 0 rgba(20,16,43,.4)}
+.btn.p3d,.ad-btn.p3d,.max-btn.p3d,.trx-copy-btn.p3d{transition:none}
+.p3d{transition:none !important}
+
+/* coin: glossy, floating, thick edge, instant press */
+.core{animation:coinfloat 3.2s ease-in-out infinite;will-change:transform}
+@keyframes coinfloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+.coin{transition:transform .05s,box-shadow .05s;will-change:transform;background-image:radial-gradient(circle at 30% 22%,rgba(255,255,255,.7),rgba(255,255,255,0) 45%),radial-gradient(circle at 70% 85%,rgba(20,16,43,.18),transparent 50%)}
+.coin::after{content:"";position:absolute;inset:8px;border-radius:50%;background:linear-gradient(145deg,rgba(255,255,255,.45),rgba(255,255,255,0) 40%);pointer-events:none}
+.core::after{content:"";position:absolute;left:12%;right:12%;bottom:-16px;height:18px;border-radius:50%;background:radial-gradient(ellipse,rgba(20,16,43,.35),transparent 70%);filter:blur(4px);z-index:-1;pointer-events:none}
+.core.locked{animation:none}
+
+/* nav: 3D raised */
+.bottom-nav div{box-shadow:0 1px 0 #000,0 2px 0 #000,0 3px 0 #000,0 4px 0 #000,0 5px 0 #000,0 14px 26px rgba(20,16,43,.5),inset 0 1px 0 rgba(255,255,255,.2)}
+.nav-item{transition:transform .05s}
+.nav-item.active i{background-image:linear-gradient(160deg,rgba(255,255,255,.6),rgba(255,255,255,0) 55%)}
+
+/* smoother tabs */
+.tab-content.active{animation:fade .2s}
+@media (prefers-reduced-motion:reduce){.core,body::before,body::after{animation:none}}
 </style>
 </head>
 <body>
@@ -1201,6 +1234,13 @@ function tapFx(e, amt) {
     try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch (er) {}
 }
 
+// DOM update har tap par nahi, har frame me ek baar (fast + smooth)
+let tapRaf = 0;
+function scheduleTapRender() {
+    if (tapRaf) return;
+    tapRaf = requestAnimationFrame(() => { tapRaf = 0; showBalance(); renderTap(); });
+}
+
 function flagBot() {
     strikes++; tapTimes = [];
     tapLockUntil = Date.now() + 30000 * Math.min(strikes, 10);
@@ -1230,8 +1270,7 @@ function onCoinTap(e) {
 
     pending++;
     tapFx(e, t.per);
-    showBalance();
-    renderTap();
+    scheduleTapRender();
     clearTimeout(flushT);
     if (pending >= FLUSH_EVERY || lineTotal(t) >= t.target) flushTaps();
     else flushT = setTimeout(flushTaps, 800);
@@ -1301,7 +1340,7 @@ function renderTap() {
 function checkMiningTimer() { renderTap(); }
 function claimFreeMining() { switchTab('home'); }
 document.getElementById('tap-coin').addEventListener('pointerdown', onCoinTap);
-setInterval(renderTap, 1000);
+setInterval(() => { if (!document.hidden) renderTap(); }, 1000);
 
 // ===== EXTRA SECURITY (deterrents; asli security server par hai) =====
 const inField = e => e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
@@ -1540,7 +1579,7 @@ function renderAdBtn() {
         const h = $id('adh-' + i); if (h && h.innerText !== hint) h.innerText = hint;
     }
 }
-setInterval(renderAdBtn, 1000);
+setInterval(() => { const p = $id('panel-ads'); if (p && p.style.display !== 'none' && !document.hidden) renderAdBtn(); }, 1000);
 
 function openAds() {
     switchTab('tasks'); switchEarnSeg('ads');
@@ -1695,7 +1734,7 @@ async function requestWithdraw() {
         if (!t || t.disabled) return;
         if (t.classList.contains('coin')) {
             const core = document.getElementById('core'), cr = core.getBoundingClientRect();
-            for (let k = 0; k < 6; k++) {
+            for (let k = 0; k < 4; k++) {
                 const a = Math.random() * 6.283, d = 50 + Math.random() * 50, s = document.createElement('i');
                 s.className = 'spark';
                 s.style.cssText = 'left:' + (e.clientX - cr.left - 4) + 'px;top:' + (e.clientY - cr.top - 4) + 'px;--dx:' + Math.cos(a) * d + 'px;--dy:' + Math.sin(a) * d + 'px';
