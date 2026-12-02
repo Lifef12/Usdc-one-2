@@ -113,7 +113,7 @@ const UserSchema = new mongoose.Schema({
     deviceOk: { type: Boolean, default: false },      // admin ne allow kiya: fingerprint/IP matching se block nahi hoga
     tasks: {
         tg2: { type: Boolean, default: false },
-        tg3: { type: Boolean, default: false },       // NEW: VIP_EARNING_TG channel task
+        tg3: { type: Boolean, default: false },       // Telegram channel task 2 (freeappsairdrops)
         yt1: { type: Boolean, default: false },
         yt2: { type: Boolean, default: false }
     },
