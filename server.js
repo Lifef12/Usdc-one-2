@@ -30,7 +30,7 @@ const fromMicro = m => Math.round(Number(m) || 0) / U;
 const fmtU = m => String(Number((Number(m) / U).toFixed(6)));          // plain number (on-chain ke liye)
 const fmtD = m => (Number(m) / U).toLocaleString('en-US', { maximumFractionDigits: 2 });   // display (commas)
 
-const TASK_REWARD = 5e6 * U;         // 5M BabyDoge per task (3 tasks)
+const TASK_REWARD = 5e6 * U;         // 5M BabyDoge per task
 const REF_BONUS = 7e6 * U;           // 7M BabyDoge per referral
 const JOIN_BONUS = 0.5e6 * U;        // 500K BabyDoge joining bonus (pehli baar verify par)
 const DAILY_BONUS = 1e6 * U;         // 1M BabyDoge daily bonus (din me ek baar, UTC)
@@ -64,9 +64,14 @@ const CHANNEL_PAYOUTS = { id: '@cryptotech16', name: 'Official Payouts Channel',
 // Verification ke liye channels (app khulne par dono join hone zaroori)
 const VERIFY_CHANNELS = [CHANNEL_UPDATES, CHANNEL_PAYOUTS];
 
-// Telegram task (auto verify)
-// Bot ko @paymentchanneluta me admin banana zaroori hai (membership check ke liye).
-const TASK_CHANNEL = { id: '@paymentchanneluta', name: 'Telegram Task Channel' };
+// Telegram tasks (auto verify) - membership server check karta hai.
+// IMPORTANT: Bot ko in dono channels me ADMIN banana zaroori hai (@paymentchanneluta aur @VIP_EARNING_TG),
+// warna membership check fail hoga aur task claim nahi hoga.
+const TG_TASKS = {
+    tg2: { id: '@paymentchanneluta', name: 'Telegram Task Channel', url: 'https://t.me/paymentchanneluta' },
+    tg3: { id: '@VIP_EARNING_TG', name: 'VIP Earning Channel', url: 'https://t.me/VIP_EARNING_TG' }
+};
+const TG_TASK_IDS = Object.keys(TG_TASKS);
 
 // Payment proof channel: har paid withdraw yahan auto post hota hai.
 const PAYMENT_CHANNEL = '@cryptotech16';
@@ -108,6 +113,7 @@ const UserSchema = new mongoose.Schema({
     deviceOk: { type: Boolean, default: false },      // admin ne allow kiya: fingerprint/IP matching se block nahi hoga
     tasks: {
         tg2: { type: Boolean, default: false },
+        tg3: { type: Boolean, default: false },       // NEW: VIP_EARNING_TG channel task
         yt1: { type: Boolean, default: false },
         yt2: { type: Boolean, default: false }
     },
@@ -152,6 +158,9 @@ mongoose.connection.on('open', async () => {
         const c3 = await User.collection.updateMany({ adsWatched: { $exists: false } }, { $set: { adsWatched: 0 } });
         const c4 = await User.collection.updateMany({ adTok: { $exists: false } }, { $set: { adTok: '' } });
         console.log('🛠 Ad fields fixed ->', c1.modifiedCount, c2.modifiedCount, c3.modifiedCount, c4.modifiedCount);
+        // NEW: purane users ke liye tasks.tg3 field (false) bana do
+        const c5 = await User.collection.updateMany({ 'tasks.tg3': { $exists: false } }, { $set: { 'tasks.tg3': false } });
+        console.log('🛠 tg3 task field fixed ->', c5.modifiedCount);
     } catch (e) { console.log('Array/ad fix error:', e.message); }
     // Purana unique wallet index (agar maujood ho) hata do taake multiple wallets / same wallet chal sake
     try {
@@ -482,8 +491,14 @@ function publicUser(u, pending) {
         },
         tasks: {
             tg2: !!(u.tasks && u.tasks.tg2),
+            tg3: !!(u.tasks && u.tasks.tg3),
             yt1: !!(u.tasks && u.tasks.yt1),
             yt2: !!(u.tasks && u.tasks.yt2)
+        },
+        // NEW: Telegram task channel links (frontend inhe Join button ke liye use kar sakta hai)
+        taskLinks: {
+            tg2: TG_TASKS.tg2.url,
+            tg3: TG_TASKS.tg3.url
         },
         tap: {
             done: t.done,
@@ -626,7 +641,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v8-multiwallet' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v9-tg3' }));
 
 // ---------- USER API ----------
 
@@ -746,20 +761,22 @@ app.post('/api/tap', auth, wrap(async (req, res) => {
     res.json({ ok: true, data: await userView(r.u) });
 }));
 
-// Telegram Channel 2 task: membership server check karta hai
+// Telegram Channel tasks (tg2 + tg3): membership server check karta hai
 app.post('/api/task', auth, wrap(async (req, res) => {
     const u = req.user;
     const taskId = String(req.body.taskId || '');
-    if (taskId !== 'tg2') return res.json({ ok: false, error: 'Invalid task' });
+    const task = TG_TASKS[taskId];
+    if (!task) return res.json({ ok: false, error: 'Invalid task' });
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
 
-    const m = await isMember(TASK_CHANNEL.id, u.id);
+    const m = await isMember(task.id, u.id);
     if (m === null) return res.json({ ok: false, error: 'Could not verify right now, please try again shortly' });
     if (!m) return res.json({ ok: false, error: 'Please join the channel first!' });
 
+    const key = `tasks.${taskId}`;
     const done = await User.findOneAndUpdate(
-        { id: u.id, 'tasks.tg2': { $ne: true } },
-        { $set: { 'tasks.tg2': true }, $inc: { balance: TASK_REWARD } },
+        { id: u.id, [key]: { $ne: true } },
+        { $set: { [key]: true }, $inc: { balance: TASK_REWARD } },
         { new: true }
     );
     if (!done) return res.json({ ok: false, error: 'Task already claimed.' });
@@ -1239,17 +1256,18 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
             paid: { $sum: '$totalWithdrawn' },
             ads: { $sum: '$adsWatched' },
             tg2: { $sum: { $cond: ['$tasks.tg2', 1, 0] } },
+            tg3: { $sum: { $cond: ['$tasks.tg3', 1, 0] } },
             yt1: { $sum: { $cond: ['$tasks.yt1', 1, 0] } },
             yt2: { $sum: { $cond: ['$tasks.yt2', 1, 0] } },
             join: { $sum: { $cond: ['$joinBonus', 1, 0] } },
             refs: { $sum: { $cond: [{ $isArray: '$referrals' }, { $size: '$referrals' }, 0] } }
         } }])
     ]);
-    const s = agg[0] || { bal: 0, paid: 0, ads: 0, tg2: 0, yt1: 0, yt2: 0, join: 0, refs: 0 };
+    const s = agg[0] || { bal: 0, paid: 0, ads: 0, tg2: 0, tg3: 0, yt1: 0, yt2: 0, join: 0, refs: 0 };
     const totalAds = Number(s.ads) || 0;
 
     // ---- Rewards by source (har source ka total) ----
-    const taskCount = (s.tg2 || 0) + (s.yt1 || 0) + (s.yt2 || 0);
+    const taskCount = (s.tg2 || 0) + (s.tg3 || 0) + (s.yt1 || 0) + (s.yt2 || 0);
     const rwTasks = taskCount * TASK_REWARD;
     const rwRefs = (s.refs || 0) * REF_BONUS;
     const rwJoin = (s.join || 0) * JOIN_BONUS;
