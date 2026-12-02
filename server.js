@@ -34,7 +34,7 @@ const TASK_REWARD = 5e6 * U;         // 5M BabyDoge per task (3 tasks)
 const REF_BONUS = 7e6 * U;           // 7M BabyDoge per referral
 const JOIN_BONUS = 0.5e6 * U;        // 500K BabyDoge joining bonus (pehli baar verify par)
 const DAILY_BONUS = 1e6 * U;         // 1M BabyDoge daily bonus (din me ek baar, UTC)
-const MIN_WITHDRAW = 160e6 * U;     // 160M BabyDoge minimum withdraw
+const MIN_WITHDRAW = 100e6 * U;     // 100M BabyDoge minimum withdraw
 // ---------- WATCH ADS (Monetag rewarded) ----------
 // Flow: Open (start token) -> ad POORA dekho (15s) -> Claim (one-time token). Reward sirf SERVER credit karta hai.
 const AD_REWARD = 100000 * U;          // 100,000 BabyDoge per ad (change here)
