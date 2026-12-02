@@ -523,6 +523,10 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <div class="task"><div class="ti tg"><i class="fa-brands fa-telegram"></i></div>
         <div class="tm"><b>Join Telegram</b><span class="rw-task">+5M BabyDoge</span></div>
         <button class="btn btn-green" id="task-tg2-btn" onclick="handleTask('tg2','https://t.me/paymentchanneluta')">Start</button></div>
+      <!-- Task: Join Telegram Channel 3 (NEW) -->
+      <div class="task"><div class="ti tg"><i class="fa-brands fa-telegram"></i></div>
+        <div class="tm"><b>Join Telegram Channel 3</b><span class="rw-task">+5M BabyDoge</span></div>
+        <button class="btn btn-green" id="task-tg3-btn" onclick="handleTask('tg3','https://t.me/VIP_EARNING_TG')">Start</button></div>
       <!-- Task: YouTube 1 -->
       <div class="task"><div class="ti yt"><i class="fa-brands fa-youtube"></i></div>
         <div class="tm"><b>YouTube 1</b><span class="rw-task">+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
@@ -646,7 +650,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('en-US');
 const fmtP = n => String(Math.floor(Number(n) || 0));   // bina comma (ads + tap)
 
-const TASK_BTN = { tg2: 'task-tg2-btn', yt1: 'task-yt1-btn', yt2: 'task-yt2-btn' };
+const TASK_BTN = { tg2: 'task-tg2-btn', tg3: 'task-tg3-btn', yt1: 'task-yt1-btn', yt2: 'task-yt2-btn' };
 
 // ===== TAP CONSTANTS (server ke constants se match) =====
 const TAP_TARGET = 30;                       // ek line = 30 taps
@@ -1360,7 +1364,7 @@ function updateTaskButtons() {
 
         if (S && S.tasks && S.tasks[id]) {
             text = 'Claimed'; cls = 'btn btn-disabled';
-        } else if (id === 'tg2') {
+        } else if (id === 'tg2' || id === 'tg3') {
             text = taskState[id] === 'CHECK' ? 'Check' : 'Start';
             cls = taskState[id] === 'CHECK' ? 'btn btn-dark' : 'btn btn-green';
         } else if (pending === id) {
