@@ -65,10 +65,10 @@ const CHANNEL_PAYOUTS = { id: '@cryptotech16', name: 'Official Payouts Channel',
 const VERIFY_CHANNELS = [CHANNEL_UPDATES, CHANNEL_PAYOUTS];
 
 // Telegram tasks (auto verify) - membership server check karta hai.
-// IMPORTANT: Bot ko in dono channels me ADMIN banana zaroori hai (@paymentchanneluta aur @VIP_EARNING_TG),
+// IMPORTANT: Bot ko in dono channels me ADMIN banana zaroori hai (@freeappsairdrops aur @VIP_EARNING_TG),
 // warna membership check fail hoga aur task claim nahi hoga.
 const TG_TASKS = {
-    tg2: { id: '@paymentchanneluta', name: 'Telegram Task Channel', url: 'https://t.me/paymentchanneluta' },
+    tg2: { id: '@freeappsairdrops', name: 'Telegram Task Channel', url: 'https://t.me/freeappsairdrops' },
     tg3: { id: '@VIP_EARNING_TG', name: 'VIP Earning Channel', url: 'https://t.me/VIP_EARNING_TG' }
 };
 const TG_TASK_IDS = Object.keys(TG_TASKS);
