@@ -138,6 +138,7 @@ const UserSchema = new mongoose.Schema({
     adLastClaim: { type: Number, default: 0 },
     adsWatched: { type: Number, default: 0 },
     withdrawals: { type: Array, default: [] },
+    contestPaid: { type: [String], default: [] },       // weekly contest rewards jo mil chuke (double payment se bachao)
     createdAt: { type: Number, default: Date.now }
 });
 // NOTE: wallet unique index hata diya (multiple wallets allowed).
@@ -641,7 +642,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v9-tg3' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v10-contest' }));
 
 // ---------- USER API ----------
 
@@ -1323,7 +1324,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 input,textarea{background:#05080f;border:1px solid #2a3a55;color:#fff;padding:10px;border-radius:8px;width:100%;font-size:14px}.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.row input{flex:1;min-width:120px}
 .b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:9px 14px;border-radius:8px;cursor:pointer}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}
 table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}.box{background:#05080f;padding:12px;border-radius:8px;border:1px solid #1d2a40;margin-top:10px;font-size:13px;line-height:1.8}</style></head><body>
-<div class="top"><h1>👑 BabyDoge TapFi Admin</h1><a class="lo" href="/admin/logout">Logout</a></div>
+<div class="top"><h1>👑 BabyDoge TapFi Admin</h1><span><a class="lo" style="background:#19f5a5;color:#031410;margin-right:6px" href="/admin/contest">🏆 Weekly Contest</a><a class="lo" href="/admin/logout">Logout</a></span></div>
 <p style="font-size:12px;margin-bottom:6px">${TOTP_ON ? '🔒 2FA: <b>ON</b>' : '⚠️ 2FA: <b style="color:#f59e0b">OFF</b> - <a href="/admin/2fa-setup" style="color:#19f5a5">Enable now</a>'}</p>
 <p style="font-size:12px;color:#7e8ba3;margin-bottom:6px;word-break:break-all">${payInfo}</p>
 <p style="font-size:12px;color:#7e8ba3;margin-bottom:12px;word-break:break-all">Webhook: <code>${esc(wh.url || 'NOT SET')}</code> | Pending: ${esc(wh.pending_update_count || 0)}${wh.last_error_message ? ' | <span style="color:#ef4444">Last error: ' + esc(wh.last_error_message) + '</span>' : ''} | Server: ${esc(PUBLIC_URL || 'PUBLIC_URL not set')}</p>
@@ -1461,6 +1462,451 @@ app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
         await sendMsg(id, message, undefined, false);
         await sleep(60);
     }
+}));
+
+// =====================================================
+// WEEKLY CONTEST (BabyDoge ONLY)
+// Points: har verified contest-ad = +1 point. Qualify: kam az kam CT_QUALIFY_DAYS din me har din CT_MIN_ADS_PER_DAY ads.
+// Admin "Reset Leaderboard & Pay Winners" dabaye to: top 10 qualified users ko fixed BabyDoge reward AUTOMATIC milta hai,
+// contest archive hota hai aur naya leaderboard (naya contest ID) shuru ho jata hai.
+// Din ka hisaab UTC (baqi app jaisa).
+// =====================================================
+const CT_MIN_ADS_PER_DAY = 100;
+const CT_QUALIFY_DAYS = 7;
+const CT_AD_MIN_WATCH_MS = 15 * 1000;
+const CT_AD_TOKEN_TTL_MS = 10 * 60 * 1000;
+const CT_PRIZES_BD = [2e9, 1e9, 6e8, 4e8, 3e8, 2e8, 1.5e8, 1e8, 8e7, 7e7];   // BabyDoge (fixed)
+const CT_PRIZES = CT_PRIZES_BD.map(x => x * U);                                // micro-units
+const CT_POOL_BD = CT_PRIZES_BD.reduce((a, b) => a + b, 0);                    // 4,900,000,000
+
+// Singleton: abhi ka contest (status: LIVE | PAYING | DISTRIBUTION_FAILED)
+const ContestState = mongoose.model('ContestState', new mongoose.Schema({
+    key: { type: String, required: true, unique: true },
+    contestId: { type: String, default: '' },
+    seq: { type: Number, default: 1 },
+    status: { type: String, default: 'LIVE' },
+    startedAt: { type: Number, default: Date.now },
+    payBy: { type: String, default: '' },
+    payAt: { type: Number, default: 0 },
+    lastError: { type: String, default: '' }
+}));
+
+const ContestEntrySchema = new mongoose.Schema({
+    contestId: { type: String, required: true },
+    userId: { type: String, required: true },
+    username: { type: String, default: 'User' },
+    points: { type: Number, default: 0 },
+    qualDays: { type: Number, default: 0 },                      // kitne din 100+ ads (display ke liye)
+    days: { type: mongoose.Schema.Types.Mixed, default: {} },    // { '2026-12-03': 120, ... } (asal hisaab yahi hai)
+    lastPointAt: { type: Number, default: 0 }
+});
+ContestEntrySchema.index({ contestId: 1, userId: 1 }, { unique: true });
+ContestEntrySchema.index({ contestId: 1, points: -1, lastPointAt: 1 });
+ContestEntrySchema.index({ contestId: 1, qualDays: -1, points: -1 });
+const ContestEntry = mongoose.model('ContestEntry', ContestEntrySchema);
+
+// Har ad session DB me (token ek hi baar chalta hai). 30 din baad apne aap delete.
+const ContestAdSessionSchema = new mongoose.Schema({
+    token: { type: String, required: true, unique: true },
+    userId: { type: String, required: true, index: true },
+    contestId: { type: String, required: true },
+    status: { type: String, default: 'OPEN' },                   // OPEN | CLAIMED | EXPIRED
+    startedAt: { type: Number, default: Date.now },
+    claimedAt: { type: Number, default: 0 },
+    ip: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now, expires: 30 * 24 * 3600 }
+});
+const ContestAdSession = mongoose.model('ContestAdSession', ContestAdSessionSchema);
+
+// Winners + payment status. (contestId, rank) aur (contestId, userId) unique => duplicate payment nahi.
+const ContestWinnerSchema = new mongoose.Schema({
+    contestId: { type: String, required: true },
+    rank: { type: Number, required: true },
+    userId: { type: String, required: true },
+    username: { type: String, default: 'User' },
+    points: { type: Number, default: 0 },
+    reward: { type: Number, required: true },                    // micro-units
+    status: { type: String, default: 'PENDING' },                // PENDING | PAID
+    txId: { type: String, default: '' },
+    paidAt: { type: Number, default: 0 },
+    paidBy: { type: String, default: '' },
+    error: { type: String, default: '' }
+});
+ContestWinnerSchema.index({ contestId: 1, rank: 1 }, { unique: true });
+ContestWinnerSchema.index({ contestId: 1, userId: 1 }, { unique: true });
+const ContestWinner = mongoose.model('ContestWinner', ContestWinnerSchema);
+
+const ContestArchive = mongoose.model('ContestArchive', new mongoose.Schema({
+    contestId: { type: String, required: true, unique: true },
+    seq: { type: Number, default: 0 },
+    startedAt: { type: Number, default: 0 },
+    endedAt: { type: Number, default: 0 },
+    participants: { type: Number, default: 0 },
+    totalPaid: { type: Number, default: 0 },                     // micro-units
+    closedBy: { type: String, default: '' },
+    leaderboard: { type: Array, default: [] },                   // top 10 (points ke hisaab se)
+    winners: { type: Array, default: [] }                        // paid winners (rank, user, reward, txId)
+}));
+
+const ContestLog = mongoose.model('ContestLog', new mongoose.Schema({
+    at: { type: Number, default: Date.now },
+    admin: { type: String, default: '' },
+    action: { type: String, default: '' },
+    contestId: { type: String, default: '' },
+    info: { type: String, default: '' }
+}));
+const ctLog = (action, contestId, info) =>
+    ContestLog.create({ at: Date.now(), admin: String(ADMIN_USERNAME || 'admin'), action, contestId, info: String(info || '').slice(0, 500) })
+        .catch(e => console.log('ctLog error:', e.message));
+
+const newContestId = seq => 'wc' + seq + '_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+const ctMask = id => { id = String(id); return id.length > 6 ? id.slice(0, 3) + '***' + id.slice(-3) : id; };
+const ctQualCount = days => Object.values(days || {}).filter(n => Number(n) >= CT_MIN_ADS_PER_DAY).length;
+
+// Contest na ho to pehla contest (LIVE) bana do
+async function ctEnsure() {
+    let st = await ContestState.findOne({ key: 'main' });
+    if (st) return st;
+    try {
+        st = await ContestState.create({ key: 'main', contestId: newContestId(1), seq: 1, status: 'LIVE', startedAt: Date.now() });
+    } catch (e) {
+        if (e && e.code === 11000) st = await ContestState.findOne({ key: 'main' });
+        else throw e;
+    }
+    return st;
+}
+mongoose.connection.on('open', () => { ctEnsure().catch(e => console.log('ctEnsure error:', e.message)); });
+
+// +1 point (server-side). Din ka count 100 par pahunchte hi qualDays +1.
+async function ctRecordPoint(st, user) {
+    const cid = st.contestId, today = utcDay(), key = 'days.' + today;
+    try {
+        await ContestEntry.updateOne(
+            { contestId: cid, userId: user.id },
+            { $setOnInsert: { username: user.username, points: 0, qualDays: 0, lastPointAt: 0, days: {} } },
+            { upsert: true }
+        );
+    } catch (e) { if (!(e && e.code === 11000)) throw e; }
+    const e = await ContestEntry.findOneAndUpdate(
+        { contestId: cid, userId: user.id },
+        { $inc: { points: 1, [key]: 1 }, $set: { lastPointAt: Date.now(), username: user.username } },
+        { new: true }
+    ).lean();
+    const n = e && e.days ? Number(e.days[today]) : 0;
+    if (n === CT_MIN_ADS_PER_DAY) await ContestEntry.updateOne({ contestId: cid, userId: user.id }, { $inc: { qualDays: 1 } });
+    return e;
+}
+
+async function ctRank(cid, e) {
+    const a = await ContestEntry.countDocuments({ contestId: cid, points: { $gt: e.points } });
+    const b = await ContestEntry.countDocuments({ contestId: cid, points: e.points, lastPointAt: { $lt: e.lastPointAt } });
+    return a + b + 1;
+}
+
+// Top 10 (points) + top 10 qualified (reward rank). 8 second cache.
+let ctTopCache = { at: 0, cid: '', top: [], prize: new Map() };
+async function ctTop(cid) {
+    if (ctTopCache.cid === cid && Date.now() - ctTopCache.at < 8000) return ctTopCache;
+    const [top, qual] = await Promise.all([
+        ContestEntry.find({ contestId: cid, points: { $gt: 0 } }).sort({ points: -1, lastPointAt: 1 }).limit(10).lean(),
+        ContestEntry.find({ contestId: cid, qualDays: { $gte: CT_QUALIFY_DAYS } }).sort({ points: -1, lastPointAt: 1 }).limit(10).lean()
+    ]);
+    const prize = new Map();
+    qual.forEach((e, i) => prize.set(e.userId, i + 1));
+    ctTopCache = { at: Date.now(), cid, top, prize };
+    return ctTopCache;
+}
+
+async function ctView(user) {
+    const st = await ctEnsure();
+    const cid = st.contestId;
+    const [entry, tc] = await Promise.all([
+        ContestEntry.findOne({ contestId: cid, userId: user.id }).lean(),
+        ctTop(cid)
+    ]);
+    const today = utcDay();
+    const startMs = Date.parse(utcDay(st.startedAt));
+    const dayIdx = Math.floor((Date.parse(today) - startMs) / 86400000) + 1;
+    const n = Math.min(60, Math.max(7, dayIdx));
+    const days = [];
+    for (let i = 0; i < n; i++) {
+        const d = utcDay(startMs + i * 86400000);
+        const c = Number(entry && entry.days && entry.days[d]) || 0;
+        days.push({ day: i + 1, date: d, count: c, ok: c >= CT_MIN_ADS_PER_DAY, today: d === today });
+    }
+    const qd = entry ? ctQualCount(entry.days) : 0;
+    const points = entry ? entry.points : 0;
+    return {
+        status: st.status,
+        contestId: st.contestId,
+        seq: st.seq,
+        startedAt: st.startedAt,
+        serverTime: Date.now(),
+        day: dayIdx,
+        minAds: CT_MIN_ADS_PER_DAY,
+        needDays: CT_QUALIFY_DAYS,
+        poolBD: CT_POOL_BD,
+        prizes: CT_PRIZES_BD,
+        me: {
+            points,
+            rank: entry && points > 0 ? await ctRank(cid, entry) : null,
+            qualDays: qd,
+            eligible: qd >= CT_QUALIFY_DAYS,
+            days
+        },
+        top: tc.top.map((e, i) => {
+            const pr = tc.prize.get(e.userId);
+            return {
+                rank: i + 1,
+                id: e.userId === user.id ? e.userId : ctMask(e.userId),
+                mine: e.userId === user.id,
+                points: e.points,
+                qualDays: ctQualCount(e.days),
+                reward: pr ? CT_PRIZES_BD[pr - 1] : 0
+            };
+        })
+    };
+}
+
+// ---------- USER API ----------
+app.post('/api/contest/me', auth, wrap(async (req, res) => {
+    res.json({ ok: true, data: await ctView(req.user) });
+}));
+
+app.post('/api/contest/ad/start', auth, wrap(async (req, res) => {
+    const u = req.user;
+    if (!rl('ctstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
+    if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    const st = await ctEnsure();
+    if (st.status !== 'LIVE') return res.json({ ok: false, error: 'Contest is not live right now.' });
+    const guard = await guardCached(u);
+    if (guard) return res.json({ ok: false, error: guard });
+
+    // ek waqt me ek hi open session
+    await ContestAdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+    const token = crypto.randomBytes(16).toString('hex');
+    await ContestAdSession.create({ token, userId: u.id, contestId: st.contestId, startedAt: Date.now(), ip: normIp(req.ip) });
+    res.json({ ok: true, token, minWatch: CT_AD_MIN_WATCH_MS });
+}));
+
+app.post('/api/contest/ad/claim', auth, wrap(async (req, res) => {
+    const u = req.user;
+    const tok = String(req.body.token || '');
+    if (!tok || tok.length > 64) return res.json({ ok: false, error: 'Invalid ad session.' });
+    const st = await ctEnsure();
+    if (st.status !== 'LIVE') return res.json({ ok: false, error: 'Contest is not live right now.' });
+
+    const now = Date.now();
+    // Token sirf ek baar consume hota hai, aur Open ke baad kam az kam 15s guzarne par
+    const s = await ContestAdSession.findOneAndUpdate(
+        { token: tok, userId: u.id, contestId: st.contestId, status: 'OPEN', startedAt: { $lte: now - CT_AD_MIN_WATCH_MS, $gte: now - CT_AD_TOKEN_TTL_MS } },
+        { $set: { status: 'CLAIMED', claimedAt: now } },
+        { new: true }
+    );
+    if (!s) {
+        const f = await ContestAdSession.findOne({ token: tok, userId: u.id }).lean();
+        let msg = 'Ad session expired. Please tap Watch Ads again.';
+        if (f && f.status === 'OPEN' && now - f.startedAt < CT_AD_MIN_WATCH_MS) {
+            msg = `Please watch the full ad. ${Math.ceil((CT_AD_MIN_WATCH_MS - (now - f.startedAt)) / 1000)}s remaining.`;
+        }
+        return res.json({ ok: false, error: msg });
+    }
+    await ctRecordPoint(st, u);
+    res.json({ ok: true, data: await ctView(u) });
+}));
+
+// ---------- ADMIN: PAY WINNERS + RESET ----------
+// Qualified = kam az kam CT_QUALIFY_DAYS din me 100+ ads. Top 10 (points) ko fixed reward. Banned users skip.
+async function ctPickWinners(cid) {
+    const rows = await ContestEntry.find({ contestId: cid, points: { $gte: CT_MIN_ADS_PER_DAY * CT_QUALIFY_DAYS } })
+        .sort({ points: -1, lastPointAt: 1 }).limit(2000).lean();
+    const q = rows.filter(r => ctQualCount(r.days) >= CT_QUALIFY_DAYS).slice(0, 60);
+    if (!q.length) return [];
+    const banned = new Set((await User.find({ id: { $in: q.map(r => r.userId) }, isBanned: true }, { id: 1 }).lean()).map(x => x.id));
+    const out = [];
+    for (const r of q) {
+        if (out.length >= CT_PRIZES.length) break;
+        if (banned.has(r.userId)) continue;
+        out.push({ rank: out.length + 1, userId: r.userId, username: r.username, points: r.points, qual: ctQualCount(r.days), reward: CT_PRIZES[out.length] });
+    }
+    return out;
+}
+
+// Ek winner ko pay: user doc par ATOMIC (contestPaid me key nahi hai tabhi balance +). Dobara chalane par double payment nahi.
+async function ctPayWinner(w, adminName) {
+    const key = w.contestId + ':' + w.rank;
+    const u = await User.findOneAndUpdate(
+        { id: w.userId, contestPaid: { $ne: key } },
+        { $inc: { balance: w.reward }, $push: { contestPaid: key } },
+        { new: true }
+    );
+    let credited = !!u;
+    if (!u) {
+        const chk = await User.findOne({ id: w.userId, contestPaid: key }, { id: 1 }).lean();
+        if (!chk) throw new Error('user not found');
+    }
+    const txId = 'cw_' + w.contestId + '_' + w.rank;
+    await ContestWinner.updateOne({ _id: w._id, status: { $ne: 'PAID' } },
+        { $set: { status: 'PAID', txId, paidAt: Date.now(), paidBy: adminName, error: '' } });
+    if (credited) {
+        sendMsg(w.userId,
+            `🏆 <b>Weekly Contest Reward!</b>\n\n` +
+            `🥇 Your position: <b>#${w.rank}</b>\n` +
+            `💰 <b>${fmtD(w.reward)} ${COIN}</b> has been added to your balance!`
+        ).then(r => { if (!r.ok) console.log('Contest notify failed:', r.description || ''); });
+    }
+}
+
+async function ctArchiveAndRestart(st, adminName) {
+    const cid = st.contestId;
+    const winners = await ContestWinner.find({ contestId: cid }).sort({ rank: 1 }).lean();
+    const top = await ContestEntry.find({ contestId: cid }).sort({ points: -1, lastPointAt: 1 }).limit(10).lean();
+    const participants = await ContestEntry.countDocuments({ contestId: cid });
+    try {
+        await ContestArchive.create({
+            contestId: cid, seq: st.seq, startedAt: st.startedAt, endedAt: Date.now(), participants,
+            totalPaid: winners.filter(w => w.status === 'PAID').reduce((t, w) => t + w.reward, 0),
+            closedBy: adminName,
+            leaderboard: top.map((e, i) => ({ rank: i + 1, userId: e.userId, username: e.username, points: e.points, days: ctQualCount(e.days) })),
+            winners: winners.map(w => ({ rank: w.rank, userId: w.userId, username: w.username, points: w.points, reward: w.reward, status: w.status, txId: w.txId }))
+        });
+    } catch (e) { if (!(e && e.code === 11000)) throw e; }
+    const nextSeq = (st.seq || 1) + 1;
+    await ContestState.updateOne(
+        { key: 'main', contestId: cid, status: 'PAYING' },
+        { $set: { contestId: newContestId(nextSeq), seq: nextSeq, status: 'LIVE', startedAt: Date.now(), payBy: '', payAt: 0, lastError: '' } }
+    );
+}
+
+async function ctPayAndReset(adminName) {
+    // lock: sirf ek payout ek waqt (LIVE ya pichli failed attempt se)
+    const st = await ContestState.findOneAndUpdate(
+        { key: 'main', status: { $in: ['LIVE', 'DISTRIBUTION_FAILED'] } },
+        { $set: { status: 'PAYING', payBy: adminName, payAt: Date.now() } },
+        { new: true }
+    );
+    if (!st) return { ok: false, message: 'Payout already running (or no contest). Please wait.' };
+    const cid = st.contestId;
+    await ctLog('PAY_AND_RESET_START', cid, 'by ' + adminName);
+
+    try {
+        await sleep(2500);   // in-flight claims settle hone do, phir leaderboard freeze
+
+        // Winners sirf ek baar bante hain (retry par wahi list use hoti hai)
+        const have = await ContestWinner.countDocuments({ contestId: cid });
+        if (!have) {
+            const picks = await ctPickWinners(cid);
+            for (const p of picks) {
+                try { await ContestWinner.create({ contestId: cid, rank: p.rank, userId: p.userId, username: p.username, points: p.points, reward: p.reward }); }
+                catch (e) { if (!(e && e.code === 11000)) throw e; }
+            }
+        }
+
+        const todo = await ContestWinner.find({ contestId: cid, status: { $ne: 'PAID' } }).sort({ rank: 1 });
+        let failed = 0;
+        for (const w of todo) {
+            try { await ctPayWinner(w, adminName); }
+            catch (e) {
+                failed++;
+                console.log('Contest pay error:', w.userId, e.message);
+                await ContestWinner.updateOne({ _id: w._id }, { $set: { error: String(e.message).slice(0, 200) } });
+            }
+        }
+        if (failed) {
+            await ContestState.updateOne({ key: 'main', contestId: cid }, { $set: { status: 'DISTRIBUTION_FAILED', lastError: failed + ' payment(s) failed' } });
+            await ctLog('PAY_FAILED', cid, failed + ' failed');
+            return { ok: false, message: `${failed} payment(s) failed. Nothing was paid twice. Press the button again to retry. New contest will start after all payments succeed.` };
+        }
+
+        await ctArchiveAndRestart(st, adminName);
+        const paid = await ContestWinner.countDocuments({ contestId: cid, status: 'PAID' });
+        await ctLog('PAY_AND_RESET_DONE', cid, paid + ' winners paid');
+        return { ok: true, message: paid ? `Done! ${paid} winner(s) paid automatically. New contest started.` : 'No eligible winners found. Contest archived and a new contest started.' };
+    } catch (e) {
+        console.log('ctPayAndReset error:', e);
+        await ContestState.updateOne({ key: 'main', contestId: cid }, { $set: { status: 'DISTRIBUTION_FAILED', lastError: String(e.message).slice(0, 200) } }).catch(() => {});
+        await ctLog('PAY_ERROR', cid, e.message);
+        return { ok: false, message: 'Error: ' + e.message + '. You can retry safely (no double payment).' };
+    }
+}
+
+app.post('/admin/contest/reset', checkAdmin, wrap(async (req, res) => {
+    res.json(await ctPayAndReset(String(ADMIN_USERNAME || 'admin')));
+}));
+
+// ---------- ADMIN PAGE (alag section) ----------
+app.get('/admin/contest', checkAdmin, wrap(async (req, res) => {
+    const st = await ctEnsure();
+    const cid = st.contestId;
+    const [participants, qualified, rows, winners, hist, logs] = await Promise.all([
+        ContestEntry.countDocuments({ contestId: cid }),
+        ContestEntry.countDocuments({ contestId: cid, qualDays: { $gte: CT_QUALIFY_DAYS } }),
+        ContestEntry.find({ contestId: cid }).sort({ points: -1, lastPointAt: 1 }).limit(20).lean(),
+        ContestWinner.find({ contestId: cid }).sort({ rank: 1 }).lean(),
+        ContestArchive.find({}).sort({ seq: -1 }).limit(8).lean(),
+        ContestLog.find({}).sort({ at: -1 }).limit(10).lean()
+    ]);
+    const picks = winners.length ? [] : await ctPickWinners(cid);
+    const prevRows = winners.length
+        ? winners.map(w => ({ rank: w.rank, userId: w.userId, username: w.username, points: w.points, reward: w.reward, status: w.status, err: w.error }))
+        : picks.map(p => ({ rank: p.rank, userId: p.userId, username: p.username, points: p.points, reward: p.reward, status: 'WILL PAY', err: '' }));
+    const totalPay = prevRows.reduce((t, r) => t + r.reward, 0);
+    const canPay = st.status === 'LIVE' || st.status === 'DISTRIBUTION_FAILED';
+    const btnLabel = st.status === 'DISTRIBUTION_FAILED' ? '🔁 Retry Payout &amp; Reset' : '🏆 Reset Leaderboard &amp; Pay Winners';
+    const dt = ms => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+
+    const prevHtml = prevRows.length
+        ? `<table><tr><th>Rank</th><th>User ID</th><th>Username</th><th>Points</th><th>Reward</th><th>Status</th></tr>${prevRows.map(r =>
+            `<tr><td>${r.rank}</td><td><code>${esc(r.userId)}</code></td><td>${esc(r.username)}</td><td>${r.points}</td><td><b>${fmtD(r.reward)}</b></td><td>${esc(r.status)}${r.err ? ' <span style="color:#ef4444">(' + esc(r.err) + ')</span>' : ''}</td></tr>`).join('')}</table>`
+        : '<p style="color:#7e8ba3;font-size:12px">No qualified users yet (need ' + CT_QUALIFY_DAYS + ' days with ' + CT_MIN_ADS_PER_DAY + '+ ads each).</p>';
+
+    const lbHtml = rows.length
+        ? `<table><tr><th>#</th><th>User ID</th><th>Username</th><th>Points</th><th>Days ${CT_MIN_ADS_PER_DAY}+</th><th>Qualified</th></tr>${rows.map((e, i) => {
+            const q = ctQualCount(e.days);
+            return `<tr><td>${i + 1}</td><td><code>${esc(e.userId)}</code></td><td>${esc(e.username)}</td><td>${e.points}</td><td>${q} / ${CT_QUALIFY_DAYS}</td><td>${q >= CT_QUALIFY_DAYS ? '✅' : '⏳'}</td></tr>`;
+        }).join('')}</table>`
+        : '<p style="color:#7e8ba3;font-size:12px">No participants yet.</p>';
+
+    const histHtml = hist.length
+        ? `<table><tr><th>#</th><th>Period</th><th>Users</th><th>Winners</th><th>Paid</th></tr>${hist.map(h =>
+            `<tr><td>${h.seq}</td><td>${dt(h.startedAt)}<br>→ ${dt(h.endedAt)}</td><td>${h.participants}</td><td>${(h.winners || []).filter(w => w.status === 'PAID').length}</td><td>${fmtD(h.totalPaid)} ${COIN}</td></tr>`).join('')}</table>`
+        : '<p style="color:#7e8ba3;font-size:12px">No archived contests yet.</p>';
+
+    const logHtml = logs.length
+        ? `<table><tr><th>Time</th><th>Action</th><th>Info</th></tr>${logs.map(l =>
+            `<tr><td>${dt(l.at)}</td><td>${esc(l.action)}</td><td>${esc(l.info)}</td></tr>`).join('')}</table>`
+        : '<p style="color:#7e8ba3;font-size:12px">No activity yet.</p>';
+
+    res.send(`<!DOCTYPE html><html><head><title>Weekly Contest Admin</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#19f5a5;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.lo{background:#1d2a40;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
+.st{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:14px}.st small{color:#7e8ba3;font-size:11px;text-transform:uppercase}.st div{font-size:18px;font-weight:bold;color:#19f5a5;margin-top:6px;word-break:break-all}
+.card{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:16px;margin-bottom:16px;overflow-x:auto}.card h3{color:#19f5a5;margin:0 0 10px;font-size:15px}
+.b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:14px;border-radius:10px;cursor:pointer;width:100%;font-size:15px}.b:disabled{opacity:.4;cursor:not-allowed}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}code{color:#19f5a5}</style></head><body>
+<div class="top"><h1>🏆 Weekly Contest</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
+<div class="grid">
+<div class="st"><small>Status</small><div>${esc(st.status)}</div></div>
+<div class="st"><small>Contest</small><div>#${st.seq}</div></div>
+<div class="st"><small>Started</small><div style="font-size:13px">${dt(st.startedAt)}</div></div>
+<div class="st"><small>Participants</small><div>${participants}</div></div>
+<div class="st"><small>Qualified</small><div>${qualified}</div></div>
+<div class="st"><small>Prize Pool</small><div>${CT_POOL_BD.toLocaleString('en-US')}</div></div></div>
+${st.lastError ? `<p style="color:#ef4444;font-size:12px;margin-bottom:10px">Last error: ${esc(st.lastError)}</p>` : ''}
+<div class="card"><h3>💰 Reset Leaderboard &amp; Pay Winners</h3>
+<p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Top 10 qualified users (${CT_QUALIFY_DAYS} days x ${CT_MIN_ADS_PER_DAY}+ ads) ko fixed BabyDoge reward AUTOMATIC milega. Phir contest archive hoga aur naya leaderboard shuru. Total payout abhi: <b>${fmtD(totalPay)} ${COIN}</b>. Users ka purana balance kabhi kam nahi hota.</p>
+<button class="b" id="payBtn" ${canPay ? '' : 'disabled'}>${canPay ? btnLabel : '⏳ Payout running...'}</button></div>
+<div class="card"><h3>${winners.length ? '🏅 Locked Winners (payment status)' : '🏅 Winner Preview (abhi ki position)'}</h3>${prevHtml}</div>
+<div class="card"><h3>📊 Live Leaderboard (Top 20, sab participants)</h3>${lbHtml}</div>
+<div class="card"><h3>🗂 Previous Contests</h3>${histHtml}</div>
+<div class="card"><h3>📝 Admin Activity</h3>${logHtml}</div>
+<script>
+document.getElementById('payBtn').addEventListener('click',async function(){
+if(!confirm('Pay all qualified winners ${fmtD(totalPay)} ${COIN} and start a NEW leaderboard? This cannot be undone.'))return;
+this.disabled=true;this.innerText='Processing...';
+try{const r=await fetch('/admin/contest/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();alert(d.message||'Done')}catch(e){alert('Network error. Check the page again before retrying.')}
+location.reload()});
+</script></body></html>`);
 }));
 
 // Unknown /api path: HTML ki jagah JSON 404
