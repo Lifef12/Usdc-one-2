@@ -349,6 +349,47 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
 /* smoother tabs */
 .tab-content.active{animation:fade .2s}
 @media (prefers-reduced-motion:reduce){.core,body::before,body::after{animation:none}}
+
+/* =====================================================
+   WEEKLY CONTEST
+   ===================================================== */
+.bottom-nav div{grid-template-columns:repeat(6,1fr);gap:1px;padding:8px 4px 6px}
+.nav-item{font-size:10px;letter-spacing:0}
+.nav-item i{width:36px}
+.ct-notice{font-size:13px;font-weight:700;line-height:1.45;text-align:left}
+.ct-state{display:none;font-size:14px;font-weight:800;text-align:center;line-height:1.45}
+.ct-pts{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center}
+.ct-pts div{background:var(--w);border:var(--bd);border-radius:14px;padding:10px 6px}
+.ct-pts small{display:block;font-size:10px;font-weight:800;letter-spacing:.5px;color:var(--mu)}
+.ct-pts b{display:block;font-size:26px;font-weight:800;line-height:1.2;word-break:break-all}
+.ct-elig{margin-top:10px;font-size:13px;font-weight:800;text-align:center}
+.ct-day{padding:8px 0;border-top:1.5px solid rgba(20,16,43,.25)}
+.ct-day:first-of-type{border-top:0}
+.ct-day-top{display:flex;justify-content:space-between;font-size:13px;font-weight:700}
+.ct-day-top span{color:var(--mu);font-weight:600;font-size:11px;margin-left:6px}
+.ct-bar{height:10px;border:2px solid var(--ink);border-radius:99px;background:var(--w);overflow:hidden;margin-top:5px}
+.ct-bar i{display:block;height:100%;background:var(--ink)}
+.ct-day.ok .ct-bar i{background:#1d9a68}
+.ct-day.today .ct-day-top b{text-decoration:underline}
+.ct-pool{text-align:center;font-size:13px;font-weight:800;margin:6px 0 10px}
+.ct-head,.ct-row{display:grid;grid-template-columns:30px minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.4fr);gap:6px;align-items:center;font-size:12px;font-weight:700;padding:9px 6px;text-align:left}
+.ct-head{color:var(--mu);padding-top:4px}
+.ct-row{border-top:1.5px solid rgba(20,16,43,.25);border-radius:0}
+.ct-row small{display:block;font-size:10px;color:var(--mu);font-weight:600}
+.ct-row.g1{background:linear-gradient(90deg,#ffe27a,#fff3c2)}
+.ct-row.g2{background:linear-gradient(90deg,#d9dde6,#f1f3f8)}
+.ct-row.g3{background:linear-gradient(90deg,#e8b48a,#f6dcc6)}
+.ct-row.mine{outline:2px solid var(--ink);outline-offset:-2px}
+.ct-tick{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#1d9bf0;color:#fff;font-size:9px;font-weight:800;margin-left:5px;vertical-align:1px}
+.ct-id{white-space:nowrap}
+.ct-rw{font-weight:800;color:#0a6b46;white-space:nowrap;font-size:11.5px;letter-spacing:-.2px}
+.ct-rw.no{color:var(--mu);font-weight:700}
+.ct-prizes{display:flex;flex-direction:column;gap:6px}
+.ct-prize{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800;padding:8px 12px;border:2px solid var(--ink);border-radius:12px;background:var(--w)}
+.ct-prize b{font-weight:800;color:#0a6b46;letter-spacing:-.2px}
+.ct-prize.g1{background:linear-gradient(90deg,#ffe27a,#fff3c2)}
+.ct-prize.g2{background:linear-gradient(90deg,#d9dde6,#f1f3f8)}
+.ct-prize.g3{background:linear-gradient(90deg,#e8b48a,#f6dcc6)}
 </style>
 </head>
 <body>
@@ -595,12 +636,50 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <div id="withdraw-history-list"><div class="ref-empty">No withdrawal requests yet.</div></div>
     </div>
   </section>
+
+  <section id="tab-contest" class="tab-content">
+    <div class="title-header">🏆 Weekly Contest</div>
+    <div class="blk p ct-notice">⚠️ Watch daily minimum 100 ads for 7 days to qualify for Weekly Contest rewards.</div>
+    <div class="blk y ct-state" id="ct-state"></div>
+
+    <div class="card">
+      <span class="card-label">WATCH ADS</span>
+      <p class="sub" style="margin:6px 0 12px">Each verified ad = <b>+1 Weekly Point</b>. Watch the ad fully (15s).</p>
+      <button class="btn btn-gold" id="ct-watch-btn" onclick="contestWatch()">📺 WATCH ADS</button>
+    </div>
+
+    <div class="blk s">
+      <div class="ct-pts">
+        <div><small>YOUR TOTAL WEEKLY POINTS</small><b id="ct-points">0</b></div>
+        <div><small>YOUR CURRENT RANK</small><b id="ct-rank">-</b></div>
+      </div>
+      <div class="ct-elig" id="ct-elig">-</div>
+    </div>
+
+    <div class="card">
+      <span class="card-label" style="margin-bottom:6px">DAILY PROGRESS</span>
+      <div id="ct-days"></div>
+    </div>
+
+    <div class="card">
+      <div class="wd-title" style="text-align:center;margin-bottom:2px">🏆 BABY DOGE WEEKLY CONTEST</div>
+      <div class="ct-pool">💰 PRIZE POOL: <span id="ct-pool">4,900,000,000</span> BABY DOGE</div>
+      <div class="ct-head"><span>Rank</span><span>User ID</span><span>Points</span><span>Reward</span></div>
+      <div id="ct-top"><div class="ref-empty">Loading...</div></div>
+    </div>
+
+    <div class="card">
+      <span class="card-label" style="margin-bottom:8px">PRIZE DISTRIBUTION (TOP 10 QUALIFIED)</span>
+      <div class="ct-prizes" id="ct-prizes"></div>
+    </div>
+  </section>
 </div>
 
 <nav class="bottom-nav"><div>
   <a class="nav-item active" id="nav-home" onclick="switchTab('home')"><i class="fa-solid fa-hand-pointer"></i><span>Tap</span></a>
   <a class="nav-item" id="nav-tasks" onclick="switchTab('tasks');switchEarnSeg('tasks')"><i class="fa-solid fa-bolt"></i><span>Tasks</span></a>
   <a class="nav-item" id="nav-ads" onclick="openAds()"><i class="fa-solid fa-circle-play"></i><span>Ads</span></a>
+  <a class="nav-item" id="nav-contest" onclick="switchTab('contest')"><i class="fa-solid fa-trophy"></i><span>Contest</span></a>
   <a class="nav-item" id="nav-earn" onclick="switchTab('earn')"><i class="fa-solid fa-user-group"></i><span>Team</span></a>
   <a class="nav-item" id="nav-withdraw" onclick="switchTab('withdraw')"><i class="fa-solid fa-sack-dollar"></i><span>Cash</span></a>
 </div></nav>
@@ -1501,6 +1580,7 @@ function switchTab(t) {
     document.getElementById('nav-' + t).classList.add('active');
     window.scrollTo(0, 0);
     if (t === 'earn' || t === 'withdraw') refreshMe();
+    if (t === 'contest') loadContest();
     autoAd();
 }
 
@@ -1652,7 +1732,7 @@ async function watchAd(i) {
 
 // Server se latest data lao (tap/busy ho to skip, taake koi tap na kho jaye)
 async function refreshMe() {
-    if (!S || !S.isVerified || document.hidden || pending > 0 || inflight > 0 || tapBusy || busy || adBusy) return;
+    if (!S || !S.isVerified || document.hidden || pending > 0 || inflight > 0 || tapBusy || busy || adBusy || ctBusy) return;
     const r = await api('/api/me');
     if (r.ok) setState(r.data);
 }
@@ -1755,6 +1835,97 @@ async function requestWithdraw() {
     ['pointerup', 'pointercancel', 'pointerleave', 'dragend'].forEach(v => document.addEventListener(v, release, true));
     window.addEventListener('blur', release);
 })();
+
+/* =====================================================
+   WEEKLY CONTEST  (points sirf server deta hai)
+   ===================================================== */
+let CT = null, ctBusy = false, ctLoading = false;
+const ctN = n => Math.floor(Number(n) || 0).toLocaleString('en-US');
+const ctShort = n => n >= 1e9 ? (n / 1e9) + 'B' : n >= 1e6 ? (n / 1e6) + 'M' : ctN(n);
+
+function ctBtn(text) {
+    const b = $id('ct-watch-btn'); if (!b) return;
+    if (text) { b.innerText = text; b.disabled = true; return; }
+    b.innerText = '📺 WATCH ADS';
+    b.disabled = !(CT && CT.status === 'LIVE');
+}
+
+async function loadContest() {
+    if (ctLoading || ctBusy) return;
+    ctLoading = true;
+    try {
+        const r = await api('/api/contest/me', {}, 1);
+        if (r.ok) { CT = r.data; renderContest(); }
+        else showToast(r.error || 'Error');
+    } finally { ctLoading = false; }
+}
+
+function renderContest() {
+    if (!CT) return;
+    const st = $id('ct-state');
+    if (CT.status === 'LIVE') { st.style.display = 'none'; }
+    else {
+        st.style.display = 'block';
+        st.innerText = CT.status === 'PAYING'
+            ? '⏳ Rewards are being distributed. A new contest will start shortly.'
+            : '⚠️ Contest paused: rewards are being processed. A new contest will start soon.';
+    }
+    ctBtn();
+
+    $id('ct-points').innerText = ctN(CT.me.points);
+    $id('ct-rank').innerText = CT.me.rank ? '#' + CT.me.rank : '-';
+    const need = Math.max(0, CT.needDays - CT.me.qualDays);
+    $id('ct-elig').innerText = CT.me.eligible
+        ? '✅ Qualified for rewards (' + CT.me.qualDays + '/' + CT.needDays + ' days)'
+        : '⏳ ' + CT.me.qualDays + '/' + CT.needDays + ' days done • ' + need + ' more day' + (need === 1 ? '' : 's') + ' with ' + CT.minAds + '+ ads needed';
+
+    $id('ct-days').innerHTML = CT.me.days.map(d =>
+        '<div class="ct-day' + (d.ok ? ' ok' : '') + (d.today ? ' today' : '') + '"><div class="ct-day-top"><b>Day ' + d.day +
+        '<span>' + d.date.slice(5) + (d.today ? ' • today' : '') + '</span></b><b>' + d.count + ' / ' + CT.minAds + (d.ok ? ' ✅' : '') +
+        '</b></div><div class="ct-bar"><i style="width:' + Math.min(100, d.count / CT.minAds * 100) + '%"></i></div></div>'
+    ).join('');
+
+    $id('ct-pool').innerText = ctN(CT.poolBD);
+    $id('ct-top').innerHTML = CT.top.length ? CT.top.map(r =>
+        '<div class="ct-row' + (r.rank <= 3 ? ' g' + r.rank : '') + (r.mine ? ' mine' : '') + '"><span>' +
+        (r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : '#' + r.rank) + '</span><span><span class="ct-id">' +
+        String(r.id).replace(/[^0-9*]/g, '') + (r.qualDays >= CT.needDays ? '<span class="ct-tick" title="Qualified">✔</span>' : '') + '</span>' + (r.mine ? ' <b>(You)</b>' : '') + '<small>' + r.qualDays + '/' + CT.needDays + ' days</small></span><span>' +
+        ctN(r.points) + '</span><span class="ct-rw' + (r.reward ? '' : ' no') + '">' + (r.reward ? ctN(r.reward) : '-') + '</span></div>'
+    ).join('') : '<div class="ref-empty">No participants yet. Be the first!</div>';
+
+    const sfx = ['🥇 1st Place', '🥈 2nd Place', '🥉 3rd Place'];
+    $id('ct-prizes').innerHTML = CT.prizes.map((p, i) =>
+        '<div class="ct-prize' + (i < 3 ? ' g' + (i + 1) : '') + '"><span>' + (sfx[i] || (i + 1) + 'th Place') + '</span><b>' + ctN(p) + ' BABY DOGE</b></div>').join('');
+}
+
+async function contestWatch() {
+    if (!S || !S.isVerified) { showVerify(); return; }
+    if (ctBusy || busy || adBusy) return;
+    if (!CT || CT.status !== 'LIVE') { showToast('Contest is not live right now.'); return; }
+    if (typeof show_12348157 !== 'function') { showToast('Ad not available. Try again later.'); return; }
+    ctBusy = true; ctBtn('Loading...');
+    try {
+        const st = await api('/api/contest/ad/start', {});
+        if (!st.ok) { showToast(st.error || 'Error'); return; }
+        const t0 = Date.now();
+        let watched = false;
+        try { await show_12348157(); watched = true; } catch (e) { watched = false; }
+        if (!watched) { showToast('Ad was not completed. Please try again.'); return; }
+
+        // kam az kam 15s (server bhi check karta hai)
+        const min = st.minWatch || 15000;
+        let left = min - (Date.now() - t0);
+        while (left > 0) { ctBtn('Wait ' + Math.ceil(left / 1000) + 's'); await sleep(Math.min(left, 500)); left = min - (Date.now() - t0); }
+
+        ctBtn('Verifying...');
+        const cl = await api('/api/contest/ad/claim', { token: st.token });
+        if (!cl.ok) { showToast(cl.error || 'Error'); return; }
+        CT = cl.data; renderContest();
+        showToast('+1 Weekly Point!');
+    } finally {
+        ctBusy = false; ctBtn();
+    }
+}
 
 // App start (sab functions aur constants ke baad)
 startApp();
