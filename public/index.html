@@ -666,6 +666,7 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <div class="ct-pool">💰 PRIZE POOL: <span id="ct-pool">4,900,000,000</span> BABY DOGE</div>
       <div class="ct-head"><span>Rank</span><span>User ID</span><span>Points</span><span>Reward</span></div>
       <div id="ct-top"><div class="ref-empty">Loading...</div></div>
+      <p class="sub" style="margin-top:10px;text-align:center;font-size:12px">🏆 Rewards are paid automatically at the end of the week to the top 10 <b>qualified</b> users (100+ ads daily for 7 days).</p>
     </div>
 
     <div class="card">
@@ -1591,6 +1592,7 @@ function switchTab(t) {
    - Claim : ad poora (15s) hone ke baad hi button "Claim" banta hai
    - Claim ke baad koi 30s wait NAHI: next ad foran "Open" ho jata hai
    - Reward SERVER credit karta hai (token ek hi baar chalta hai, aur 15s se pehle claim reject)
+   - Har claimed ad Weekly Contest me +1 point bhi deta hai (server side)
    ===================================================== */
 let adBusy = false;       // Open ya Claim request chal rahi hai
 let adBusyLabel = '';     // busy ke waqt button text
@@ -1698,7 +1700,7 @@ async function watchAd(i) {
             }
             adTok = null;
             setState(cl.data);   // watched +1 => list aage barh jati hai, next ad foran "Open" (koi wait nahi)
-            showToast('+' + fmtP(cl.reward || adRewardAmt()) + ' BabyDoge claimed!');
+            showToast('+' + fmtP(cl.reward || adRewardAmt()) + ' BabyDoge claimed! +1 Weekly Point');
             return;
         }
 
@@ -1838,6 +1840,8 @@ async function requestWithdraw() {
 
 /* =====================================================
    WEEKLY CONTEST  (points sirf server deta hai)
+   Contest ka WATCH ADS button ab Ads page par redirect karta hai.
+   Ads page ka har claimed ad = +1 Weekly Point (server side).
    ===================================================== */
 let CT = null, ctBusy = false, ctLoading = false;
 const ctN = n => Math.floor(Number(n) || 0).toLocaleString('en-US');
@@ -1890,7 +1894,7 @@ function renderContest() {
         '<div class="ct-row' + (r.rank <= 3 ? ' g' + r.rank : '') + (r.mine ? ' mine' : '') + '"><span>' +
         (r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : '#' + r.rank) + '</span><span><span class="ct-id">' +
         String(r.id).replace(/[^0-9*]/g, '') + (r.qualDays >= CT.needDays ? '<span class="ct-tick" title="Qualified">✔</span>' : '') + '</span>' + (r.mine ? ' <b>(You)</b>' : '') + '<small>' + r.qualDays + '/' + CT.needDays + ' days</small></span><span>' +
-        ctN(r.points) + '</span><span class="ct-rw' + (r.reward ? '' : ' no') + '">' + (r.reward ? ctN(r.reward) : '-') + '</span></div>'
+        ctN(r.points) + '</span><span class="ct-rw' + (r.qualDays >= CT.needDays ? '' : ' no') + '">' + (CT.prizes[r.rank - 1] ? ctShort(CT.prizes[r.rank - 1]) : '-') + '</span></div>'
     ).join('') : '<div class="ref-empty">No participants yet. Be the first!</div>';
 
     const sfx = ['🥇 1st Place', '🥈 2nd Place', '🥉 3rd Place'];
@@ -1898,33 +1902,11 @@ function renderContest() {
         '<div class="ct-prize' + (i < 3 ? ' g' + (i + 1) : '') + '"><span>' + (sfx[i] || (i + 1) + 'th Place') + '</span><b>' + ctN(p) + ' BABY DOGE</b></div>').join('');
 }
 
-async function contestWatch() {
+// Contest page ka WATCH ADS button: seedha Ads page par le jata hai.
+// Ads page ka har claimed ad Weekly Contest me +1 point bhi deta hai (server side).
+function contestWatch() {
     if (!S || !S.isVerified) { showVerify(); return; }
-    if (ctBusy || busy || adBusy) return;
-    if (!CT || CT.status !== 'LIVE') { showToast('Contest is not live right now.'); return; }
-    if (typeof show_12348157 !== 'function') { showToast('Ad not available. Try again later.'); return; }
-    ctBusy = true; ctBtn('Loading...');
-    try {
-        const st = await api('/api/contest/ad/start', {});
-        if (!st.ok) { showToast(st.error || 'Error'); return; }
-        const t0 = Date.now();
-        let watched = false;
-        try { await show_12348157(); watched = true; } catch (e) { watched = false; }
-        if (!watched) { showToast('Ad was not completed. Please try again.'); return; }
-
-        // kam az kam 15s (server bhi check karta hai)
-        const min = st.minWatch || 15000;
-        let left = min - (Date.now() - t0);
-        while (left > 0) { ctBtn('Wait ' + Math.ceil(left / 1000) + 's'); await sleep(Math.min(left, 500)); left = min - (Date.now() - t0); }
-
-        ctBtn('Verifying...');
-        const cl = await api('/api/contest/ad/claim', { token: st.token });
-        if (!cl.ok) { showToast(cl.error || 'Error'); return; }
-        CT = cl.data; renderContest();
-        showToast('+1 Weekly Point!');
-    } finally {
-        ctBusy = false; ctBtn();
-    }
+    openAds();
 }
 
 // App start (sab functions aur constants ke baad)
