@@ -642,7 +642,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v10-contest' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v11-contest-ads' }));
 
 // ---------- USER API ----------
 
@@ -788,6 +788,7 @@ app.post('/api/task', auth, wrap(async (req, res) => {
 // start: user "Open" dabata hai -> one-time token milta hai + server timer shuru (AD_MIN_WATCH_MS = 15s).
 // claim: ad poora dekhne ke baad "Claim" -> token tabhi consume hota hai jab 15s guzar chuke hon.
 // Claim ke baad koi cooldown nahi: next ad foran open ho sakta hai.
+// NEW: har successful claim Weekly Contest me bhi +1 point deta hai (neeche ctRecordPoint).
 app.post('/api/ad/start', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
@@ -840,6 +841,14 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
         }
         return res.json({ ok: false, error: msg });
     }
+
+    // NEW: Ads page ka har verified ad = +1 Weekly Contest point.
+    // Reward pehle hi credit ho chuka hai, isliye contest point fail ho to bhi reward par asar nahi.
+    try {
+        const cst = await ctEnsure();
+        if (cst.status === 'LIVE') await ctRecordPoint(cst, done);
+    } catch (e) { console.log('Contest point error (ignored):', e.message); }
+
     res.json({ ok: true, data: await userView(done), reward: AD_REWARD / U });
 }));
 
@@ -1466,7 +1475,7 @@ app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
 
 // =====================================================
 // WEEKLY CONTEST (BabyDoge ONLY)
-// Points: har verified contest-ad = +1 point. Qualify: kam az kam CT_QUALIFY_DAYS din me har din CT_MIN_ADS_PER_DAY ads.
+// Points: har verified ad = +1 point (Ads page ya Contest ad, dono). Qualify: kam az kam CT_QUALIFY_DAYS din me har din CT_MIN_ADS_PER_DAY ads.
 // Admin "Reset Leaderboard & Pay Winners" dabaye to: top 10 qualified users ko fixed BabyDoge reward AUTOMATIC milta hai,
 // contest archive hota hai aur naya leaderboard (naya contest ID) shuru ho jata hai.
 // Din ka hisaab UTC (baqi app jaisa).
@@ -1673,6 +1682,8 @@ app.post('/api/contest/me', auth, wrap(async (req, res) => {
     res.json({ ok: true, data: await ctView(req.user) });
 }));
 
+// NOTE: Contest page ka "WATCH ADS" button ab frontend me Ads tab par redirect karta hai.
+// Ye purane contest ad endpoints safe hain aur kaam karte rehte hain (backward compatible).
 app.post('/api/contest/ad/start', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!rl('ctstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
