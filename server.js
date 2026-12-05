@@ -1484,9 +1484,9 @@ const CT_MIN_ADS_PER_DAY = 100;
 const CT_QUALIFY_DAYS = 7;
 const CT_AD_MIN_WATCH_MS = 15 * 1000;
 const CT_AD_TOKEN_TTL_MS = 10 * 60 * 1000;
-const CT_PRIZES_BD = [2e9, 1e9, 6e8, 4e8, 3e8, 2e8, 1.5e8, 1e8, 8e7, 7e7];   // BabyDoge (fixed)
+const CT_PRIZES_BD = [1e9, 5e8, 2e8, 1e8, 7e7, 5e7, 3e7, 2e7, 1.5e7, 1.5e7];   // BabyDoge (fixed)
 const CT_PRIZES = CT_PRIZES_BD.map(x => x * U);                                // micro-units
-const CT_POOL_BD = CT_PRIZES_BD.reduce((a, b) => a + b, 0);                    // 4,900,000,000
+const CT_POOL_BD = CT_PRIZES_BD.reduce((a, b) => a + b, 0);                    // 2,000,000,000
 
 // Singleton: abhi ka contest (status: LIVE | PAYING | DISTRIBUTION_FAILED)
 const ContestState = mongoose.model('ContestState', new mongoose.Schema({
