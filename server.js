@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const path = require('path');
+const AF = require('./antifraud');
 
 const app = express();
 app.disable('x-powered-by');
@@ -80,10 +81,10 @@ const PAYMENT_CHANNEL = '@cryptotech16';
 const YT_TASKS = ['yt1', 'yt2'];
 
 // Welcome message ke saath dikhne wali image/GIF (DIRECT link hona zaroori hai: i.ibb.co/...)
-// Env me WELCOME_IMG set karke badal sakte ho. Khali ('') likho to sirf text jayega.
+// Env me WELCOME_IMG set karke badal sakte ho (NOTE: env set ho to wo is link ko override karta hai). Khali ('') likho to sirf text jayega.
 const WELCOME_IMG = process.env.WELCOME_IMG !== undefined
     ? process.env.WELCOME_IMG
-    : 'https://i.ibb.co/KpB6QLQF/baby-doge-mining-animation.gif';
+    : 'https://i.ibb.co/m51Xb8Bt/maxresdefault.jpg';
 
 const WELCOME_TEXT = 'Hello, welcome to <b>BabyDoge TapFi</b>! 🐶 Get ready for an exciting earning experience!\n\n' +
     'Join us, tap the coin, complete daily challenges, and invite your friends to earn BabyDoge rewards! ' +
@@ -139,11 +140,22 @@ const UserSchema = new mongoose.Schema({
     adsWatched: { type: Number, default: 0 },
     withdrawals: { type: Array, default: [] },
     contestPaid: { type: [String], default: [] },       // weekly contest rewards jo mil chuke (double payment se bachao)
+    // ---- SECURITY (anti-fraud). Purane users ko default values milti hain, balance/history ko kuch nahi hota ----
+    secStatus: { type: String, default: 'OK' },        // OK | RESTRICTED (temporary) | SECURITY_BLOCKED
+    secReason: { type: String, default: '' },
+    secAt: { type: Number, default: 0 },
+    secUntil: { type: Number, default: 0 },            // RESTRICTED kab tak (ms)
+    secScore: { type: Number, default: 0 },            // suspicion score (time ke saath kam hota hai)
+    secScoreAt: { type: Number, default: 0 },
+    secRestrictCount: { type: Number, default: 0 },
+    secReview: { type: Boolean, default: false },      // admin review ke liye flag
     createdAt: { type: Number, default: Date.now }
 });
 // NOTE: wallet unique index hata diya (multiple wallets allowed).
 // Team list / purane referrals dhoondne ke liye
 UserSchema.index({ referredBy: 1 });
+UserSchema.index({ secStatus: 1 });
+UserSchema.index({ secReview: 1 });
 const User = mongoose.model('User', UserSchema);
 
 // ONE-TIME FIX: purane users jinki referrals / withdrawals field array nahi hai ("Cannot apply $pull to a non-array value" error)
@@ -162,6 +174,9 @@ mongoose.connection.on('open', async () => {
         // NEW: purane users ke liye tasks.tg3 field (false) bana do
         const c5 = await User.collection.updateMany({ 'tasks.tg3': { $exists: false } }, { $set: { 'tasks.tg3': false } });
         console.log('🛠 tg3 task field fixed ->', c5.modifiedCount);
+        // NEW: security fields (sirf missing wale users par; koi balance/history change nahi)
+        const s1 = await User.collection.updateMany({ secStatus: { $exists: false } }, { $set: { secStatus: 'OK', secReason: '', secAt: 0, secUntil: 0, secScore: 0, secScoreAt: 0, secRestrictCount: 0, secReview: false } });
+        console.log('🛡 Security fields added ->', s1.modifiedCount);
     } catch (e) { console.log('Array/ad fix error:', e.message); }
     // Purana unique wallet index (agar maujood ho) hata do taake multiple wallets / same wallet chal sake
     try {
@@ -185,6 +200,38 @@ const PendingClaim = mongoose.model('PendingClaim', new mongoose.Schema({
     createdAt: { type: Number, default: Date.now }
 }));
 
+// ---------- SECURITY MODELS ----------
+// Har ad session DB me: token + txId unique => ek session sirf ek baar claim ho sakta hai. 30 din baad auto delete.
+const AdSession = mongoose.model('AdSession', new mongoose.Schema({
+    token: { type: String, required: true, unique: true },
+    txId: { type: String, required: true, unique: true },
+    userId: { type: String, required: true, index: true },
+    status: { type: String, default: 'OPEN' },          // OPEN | CLAIMED | EXPIRED
+    startedAt: { type: Number, default: Date.now },     // SERVER time
+    claimedAt: { type: Number, default: 0 },
+    reward: { type: Number, default: 0 },                // micro-units (server config)
+    ip: { type: String, default: '' },
+    ua: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now, expires: 30 * 24 * 3600 }
+}));
+
+const SecurityLogSchema = new mongoose.Schema({
+    at: { type: Number, default: Date.now },
+    userId: { type: String, default: '' },
+    type: { type: String, default: '' },
+    action: { type: String, default: 'LOG' },            // LOG | RESTRICTED | BLOCKED | ADMIN_*
+    weight: { type: Number, default: 0 },
+    score: { type: Number, default: 0 },
+    sessionId: { type: String, default: '' },
+    txId: { type: String, default: '' },
+    ip: { type: String, default: '' },
+    reason: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now, expires: 90 * 24 * 3600 }
+});
+SecurityLogSchema.index({ userId: 1, at: -1 });
+SecurityLogSchema.index({ type: 1, at: -1 });
+const SecurityLog = mongoose.model('SecurityLog', SecurityLogSchema);
+
 // ---------- MULTIPLE ACCOUNT DETECTION (1 device = 1 account) ----------
 const DEVICE_LOCK = true;   // false = detection band
 const FP_LOCK = true;       // phone fingerprint se bhi block. Galat block par admin "Allow Device" use kare.
@@ -207,6 +254,12 @@ function normIp(ip) {
     return ip;
 }
 
+// Security log (kabhi throw nahi karta)
+const secLog = (userId, type, o = {}) => SecurityLog.create({
+    at: Date.now(), userId: String(userId || ''), type, action: o.action || 'LOG', weight: o.weight || 0, score: o.score || 0,
+    sessionId: o.sessionId || '', txId: o.txId || '', ip: o.ip || '', reason: String(o.reason || '').slice(0, 300)
+}).catch(e => console.log('secLog error:', e.message));
+
 // returns null (ok) | 'conflict' | 'missing'   ("pehla account jeetta hai")
 async function deviceConflict(userId, deviceId, fp, fp2, ip, skipFp) {
     if (!deviceId || deviceId.length < 8 || deviceId.length > 100) return 'missing';
@@ -227,7 +280,11 @@ async function deviceConflict(userId, deviceId, fp, fp2, ip, skipFp) {
             if (!conflictLogged.has(lk)) {
                 if (conflictLogged.size > 5000) conflictLogged.clear();
                 conflictLogged.add(lk);
-                console.log(`🚫 Multi-account: user ${userId} blocked, matches older user ${first.userId} (${others.some(o => o.deviceId === deviceId) ? 'same deviceId' : 'same fingerprint + IP'})`);
+                const why = others.some(o => o.deviceId === deviceId) ? 'same deviceId' : 'same fingerprint + IP';
+                console.log(`🚫 Multi-account: user ${userId} blocked, matches older user ${first.userId} (${why})`);
+                // Admin review ke liye flag (ban nahi: sirf shak)
+                secLog(userId, 'MULTI_ACCOUNT_SUSPECT', { reason: `matches older user ${first.userId} (${why})`, ip });
+                User.updateOne({ id: userId }, { $set: { secReview: true } }).catch(() => {});
             }
             return 'conflict';
         }
@@ -266,6 +323,8 @@ function rl(key, max, win) {
 const nonces = new Map();      // nonce -> expiry
 const guardAt = new Map();     // userId -> last channel-check time (tap ke liye cache)
 const meCheckAt = new Map();   // userId -> last background channel-check time (/api/me ke liye)
+const claimLat = new Map();    // userId -> { t, arr } claim latency samples (machine-timing detection)
+const spamLogAt = new Map();   // userId -> last rate-spam record time (throttle)
 const NONCE_TTL = 20 * 60 * 1000;
 
 setInterval(() => {
@@ -274,6 +333,8 @@ setInterval(() => {
     for (const [k, t] of nonces) if (t < now) nonces.delete(k);
     for (const [k, t] of guardAt) if (now - t > 3600000) guardAt.delete(k);
     for (const [k, t] of meCheckAt) if (now - t > 3600000) meCheckAt.delete(k);
+    for (const [k, e] of claimLat) if (now - e.t > 3600000) claimLat.delete(k);
+    for (const [k, t] of spamLogAt) if (now - t > 600000) spamLogAt.delete(k);
 }, 60000).unref();
 
 // Ek user ke tap requests ek ke baad ek chalte hain (double-credit / race se bachao)
@@ -287,6 +348,67 @@ async function withLock(key, fn) {
     await prev;
     try { return await fn(); }
     finally { release(); if (locks.get(key) === chain) locks.delete(key); }
+}
+
+// ---------- SECURITY ENGINE ----------
+// Har shak wala signal ek weight ke saath score me judta hai (score time ke saath kam hota hai).
+// Score >= RESTRICT_AT => ads temporarily restricted + admin review. Score >= BLOCK_AT / confirmed automation => SECURITY_BLOCKED.
+// returns 'LOG' | 'RESTRICTED' | 'BLOCKED'
+async function secRecord(userId, type, weight, ctx = {}) {
+    try {
+        const u = await User.findOne({ id: String(userId) }, { secScore: 1, secScoreAt: 1, secRestrictCount: 1, secStatus: 1 }).lean();
+        if (!u) return 'LOG';
+        const now = Date.now();
+        const score = AF.decayScore(u.secScore, u.secScoreAt || now, now) + weight;
+        const wasBlocked = u.secStatus === 'SECURITY_BLOCKED';
+        const decision = wasBlocked ? 'NONE' : AF.escalate({ score, restrictCount: u.secRestrictCount || 0, weight });
+        const set = { secScore: score, secScoreAt: now };
+        const upd = { $set: set };
+        let action = wasBlocked ? 'BLOCKED' : 'LOG';
+        const reason = `${type}${ctx.reason ? ': ' + ctx.reason : ''}`.slice(0, 250);
+        if (decision === 'BLOCK') {
+            Object.assign(set, { secStatus: 'SECURITY_BLOCKED', secReason: reason, secAt: now, secUntil: 0, secReview: true });
+            action = 'BLOCKED';
+        } else if (decision === 'RESTRICT') {
+            Object.assign(set, { secStatus: 'RESTRICTED', secReason: reason, secAt: now, secUntil: now + AF.CFG.RESTRICT_MS, secReview: true, secScore: 2 });
+            upd.$inc = { secRestrictCount: 1 };
+            action = 'RESTRICTED';
+        }
+        await User.updateOne({ id: String(userId) }, upd);
+        await secLog(userId, type, { action, weight, score, sessionId: ctx.sessionId, txId: ctx.txId, ip: ctx.ip, reason: ctx.reason });
+        if (action !== 'LOG' && !wasBlocked) console.log(`🛡 ${action}: user ${userId} (${reason})`);
+        return action;
+    } catch (e) { console.log('secRecord error:', e.message); return 'LOG'; }
+}
+
+// Block / restriction check. kind 'ads' = ad actions, 'reward' = koi bhi reward credit. SECURITY_BLOCKED sab reward band karta hai.
+function secGate(u, kind = 'ads') {
+    if (!u) return null;
+    if (u.secStatus === 'SECURITY_BLOCKED') {
+        return { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (suspicious activity). Please contact support for review.' };
+    }
+    if (kind === 'ads' && u.secStatus === 'RESTRICTED' && Number(u.secUntil) > Date.now()) {
+        return { code: 'SECURITY_RESTRICTED', error: 'Ad rewards are temporarily restricted while we review unusual activity. Please try again later.' };
+    }
+    return null;
+}
+const secReply = (action) => action === 'BLOCKED'
+    ? { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (suspicious activity). Please contact support for review.' }
+    : { code: 'SECURITY_RESTRICTED', error: 'Ad rewards are temporarily restricted while we review unusual activity. Please try again later.' };
+
+// Rate limit hit = spam signal (har 10 second me ek baar record hota hai)
+function secSpam(userId, where, req) {
+    const now = Date.now();
+    if (now - (spamLogAt.get(userId) || 0) < 10000) return;
+    spamLogAt.set(userId, now);
+    secRecord(userId, 'RATE_SPAM', AF.W.RATE_SPAM, { reason: where, ip: normIp(req.ip) });
+}
+
+// User-Agent check (headless/scripting library). returns null | 'BLOCKED' | 'RESTRICTED' | 'LOG'
+async function secUaCheck(u, req) {
+    const s = AF.uaSignal(req.headers['user-agent']);
+    if (!s) return null;
+    return secRecord(u.id, s.type, s.weight, { reason: s.reason, ip: normIp(req.ip) });
 }
 
 async function tg(method, body) {
@@ -519,6 +641,11 @@ function publicUser(u, pending) {
             lastClaim: Number(u.adLastClaim) || 0,
             watched: Number(u.adsWatched) || 0
         },
+        // NEW: security status (frontend chahe to blocked message dikha sakta hai)
+        security: {
+            status: u.secStatus || 'OK',
+            until: (u.secStatus === 'RESTRICTED' && Number(u.secUntil) > Date.now()) ? Number(u.secUntil) : 0
+        },
         proof: pending ? { task: pending.task, status: 'ready' } : null,
         referrals: cleanReferrals(u.referrals),
         withdrawals: (Array.isArray(u.withdrawals) ? u.withdrawals : []).slice(0, 50)
@@ -565,6 +692,19 @@ const statsLine = s =>
     `🎬 Ads Watched: <b>${s.ads || 0}</b>\n` +
     `📤 Total Withdrawn: <b>${fmtD(s.totalWithdrawn)} ${COIN}</b> (${s.paidCount} paid)`;
 
+// Referral abuse signal: referrer aur naya user same device fingerprint + IP par ho to admin review flag (ban nahi, bonus nahi rukta)
+async function secReferralCheck(userId, refId) {
+    try {
+        const devs = await Device.find({ userId: { $in: [userId, refId] } }, { userId: 1, fp: 1, fp2: 1, ip: 1 }).lean();
+        const a = devs.filter(d => d.userId === userId), b = devs.filter(d => d.userId === refId);
+        const same = a.some(x => b.some(y => x.fp && x.fp2 && x.ip && x.fp === y.fp && x.fp2 === y.fp2 && x.ip === y.ip));
+        if (same) {
+            await secLog(refId, 'REFERRAL_SAME_DEVICE', { reason: `referred user ${userId} shares fingerprint + IP with referrer` });
+            await User.updateMany({ id: { $in: [userId, refId] } }, { $set: { secReview: true } });
+        }
+    } catch (e) { console.log('secReferralCheck error (ignored):', e.message); }
+}
+
 // ---------- REFERRAL CREDIT (FIXED) ----------
 // Naya user verify hote hi referrer ko bonus + notification milta hai.
 // Sirf ek baar credit hota hai (refCredited flag se atomic claim). Fail par flag wapas false.
@@ -603,6 +743,7 @@ async function creditReferral(userId) {
         if (!ref) throw new Error('referrer not found');
 
         console.log(`✅ Referral credited: ${u.id} -> ${ref.id}`);
+        secReferralCheck(u.id, ref.id);   // fire and forget: sirf admin review flag
 
         sendMsg(ref.id,
             `🎉 <b>New Referral Joined!</b>\n\n` +
@@ -642,7 +783,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v11-contest-ads' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v12-antifraud' }));
 
 // ---------- USER API ----------
 
@@ -690,12 +831,15 @@ app.post('/api/verify', auth, wrap(async (req, res) => {
     await User.updateOne({ id: u.id }, { isVerified: true });
     meCheckAt.set(u.id, Date.now());
 
-    // Joining bonus: sirf ek baar
-    const jb = await User.findOneAndUpdate(
-        { id: u.id, joinBonus: { $ne: true } },
-        { $set: { joinBonus: true }, $inc: { balance: JOIN_BONUS } }
-    );
-    const gotJoin = !!jb;
+    // Joining bonus: sirf ek baar (SECURITY_BLOCKED user ko nahi)
+    let gotJoin = false;
+    if (!secGate(u, 'reward')) {
+        const jb = await User.findOneAndUpdate(
+            { id: u.id, joinBonus: { $ne: true } },
+            { $set: { joinBonus: true }, $inc: { balance: JOIN_BONUS } }
+        );
+        gotJoin = !!jb;
+    }
 
     // FIX: referral fail ho to bhi verify success hona chahiye
     try { await creditReferral(u.id); }
@@ -717,6 +861,8 @@ app.post('/api/tap', auth, wrap(async (req, res) => {
     const r = await withLock(id, async () => {
         const u = await User.findOne({ id });
         if (!u || !u.isVerified) return { error: 'Please verify channels first.' };
+        const sg = secGate(u, 'reward');
+        if (sg) return { error: sg.error };
 
         const g = await guardCached(u);
         if (g) return { error: g };
@@ -769,6 +915,8 @@ app.post('/api/task', auth, wrap(async (req, res) => {
     const task = TG_TASKS[taskId];
     if (!task) return res.json({ ok: false, error: 'Invalid task' });
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    const sg = secGate(u, 'reward');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
 
     const m = await isMember(task.id, u.id);
     if (m === null) return res.json({ ok: false, error: 'Could not verify right now, please try again shortly' });
@@ -784,14 +932,27 @@ app.post('/api/task', auth, wrap(async (req, res) => {
     res.json({ ok: true, data: await userView(done) });
 }));
 
-// ---------- WATCH ADS: start / claim ----------
-// start: user "Open" dabata hai -> one-time token milta hai + server timer shuru (AD_MIN_WATCH_MS = 15s).
-// claim: ad poora dekhne ke baad "Claim" -> token tabhi consume hota hai jab 15s guzar chuke hon.
+// ---------- WATCH ADS: start / claim (ANTI-FRAUD) ----------
+// start: user "Open" dabata hai -> SERVER ek unique session (token + txId) banata hai, start time server clock se.
+// claim: ad poora dekhne ke baad "Claim" -> session tabhi consume hota hai jab SERVER ke hisaab se 15s guzar chuke hon.
+//   * ek session = ek reward (token/txId unique + atomic status OPEN -> CLAIMED)
+//   * reward hamesha server config (AD_REWARD) se, frontend ki koi value kabhi nahi
+//   * har galat/shak wali harkat security score me judti hai (auto restrict / auto block)
 // Claim ke baad koi cooldown nahi: next ad foran open ho sakta hai.
 // NEW: har successful claim Weekly Contest me bhi +1 point deta hai (neeche ctRecordPoint).
 app.post('/api/ad/start', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    const sg = secGate(u, 'ads');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
+
+    if (!rl('adstart:' + u.id, 8, 60000)) {
+        secSpam(u.id, 'ad/start rate limit', req);
+        return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
+    }
+    const ua = await secUaCheck(u, req);
+    if (ua === 'BLOCKED' || ua === 'RESTRICTED') return res.status(403).json({ ok: false, ...secReply(ua) });
+
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
@@ -801,46 +962,130 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
         if (wait > 0) return res.json({ ok: false, error: 'Please wait ' + Math.ceil(wait / 1000) + 's for the next ad.' });
     }
 
-    const tok = crypto.randomBytes(16).toString('hex');
-    await User.updateOne({ id: u.id }, { $set: { adTok: tok, adTokAt: now } });
-    res.json({ ok: true, token: tok, reward: AD_REWARD / U, minWatch: AD_MIN_WATCH_MS });
+    const out = await withLock('adst:' + u.id, async () => {
+        // Pichla ad abhi chal raha ho (15s se kam) to naya ad nahi khulega
+        const open = await AdSession.findOne({ userId: u.id, status: 'OPEN', startedAt: { $gt: now - AD_MIN_WATCH_MS } }).lean();
+        if (open) {
+            const left = Math.ceil((AD_MIN_WATCH_MS - (now - open.startedAt)) / 1000);
+            const act = await secRecord(u.id, 'OPEN_WHILE_ACTIVE', AF.W.OPEN_WHILE_ACTIVE, { sessionId: open.token.slice(0, 8), ip: normIp(req.ip), reason: 'new ad opened while previous still running' });
+            if (act === 'BLOCKED' || act === 'RESTRICTED') return { sec: act };
+            return { error: `Please finish the current ad first. ${left}s remaining.` };
+        }
+        // Purane (adhoore / abandoned) sessions expire kar do
+        await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+        const token = crypto.randomBytes(16).toString('hex');
+        const txId = 'tx_' + crypto.randomBytes(8).toString('hex');
+        await AdSession.create({ token, txId, userId: u.id, status: 'OPEN', startedAt: Date.now(), reward: AD_REWARD, ip: normIp(req.ip), ua: String(req.headers['user-agent'] || '').slice(0, 200) });
+        return { token, txId };
+    });
+    if (out.sec) return res.status(403).json({ ok: false, ...secReply(out.sec) });
+    if (out.error) return res.json({ ok: false, error: out.error });
+    res.json({ ok: true, token: out.token, txId: out.txId, reward: AD_REWARD / U, minWatch: AD_MIN_WATCH_MS });
 }));
+
+// Claim fail hone ki wajah + security signal
+async function adClaimDiagnose(u, tok, now, req) {
+    const ip = normIp(req.ip);
+    const f = await AdSession.findOne({ token: tok }).lean();
+    const sid = tok.slice(0, 8);
+    const expired = 'Ad session expired. Please tap Open again.';
+    if (!f) {
+        const act = await secRecord(u.id, 'INVALID_SESSION', AF.W.INVALID_TOKEN, { sessionId: sid, ip, reason: 'unknown ad session id' });
+        return { msg: expired, act };
+    }
+    if (f.userId !== u.id) {
+        const act = await secRecord(u.id, 'SESSION_MANIPULATION', AF.W.FOREIGN_TOKEN, { sessionId: sid, txId: f.txId, ip, reason: 'session belongs to another user' });
+        return { msg: expired, act };
+    }
+    if (f.status === 'CLAIMED') {
+        const race = now - (f.claimedAt || 0) < 3000;
+        const act = await secRecord(u.id, 'DUPLICATE_CLAIM', race ? AF.W.REUSED_RACE : AF.W.REUSED_TOKEN, { sessionId: sid, txId: f.txId, ip, reason: race ? 'double request within 3s' : 'session already claimed' });
+        return { msg: 'Ad session expired. This ad was already claimed.', act };
+    }
+    if (f.status === 'EXPIRED') return { msg: expired, act: 'LOG' };
+    // OPEN
+    const watched = now - (Number(f.startedAt) || 0);
+    if (watched < AD_MIN_WATCH_MS) {
+        const left = Math.ceil((AD_MIN_WATCH_MS - watched) / 1000);
+        const act = await secRecord(u.id, 'EARLY_CLAIM', AF.W.EARLY_CLAIM, { sessionId: sid, txId: f.txId, ip, reason: `claimed after ${Math.round(watched)}ms (<${AD_MIN_WATCH_MS}ms)` });
+        return { msg: `Please watch the full ad. ${left}s remaining.`, act };
+    }
+    await AdSession.updateOne({ _id: f._id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+    return { msg: expired, act: 'LOG' };
+}
 
 app.post('/api/ad/claim', auth, wrap(async (req, res) => {
     const u = req.user;
+    const sg = secGate(u, 'ads');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
+
+    if (!rl('adclaim:' + u.id, 20, 60000)) {
+        secSpam(u.id, 'ad/claim rate limit', req);
+        return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
+    }
+    const ua = await secUaCheck(u, req);
+    if (ua === 'BLOCKED' || ua === 'RESTRICTED') return res.status(403).json({ ok: false, ...secReply(ua) });
+
+    // Frontend se aayi reward/balance value kabhi accept nahi hoti
+    const bad = AF.badRewardFields(req.body, AD_REWARD / U);
+    if (bad.length) {
+        const act = await secRecord(u.id, 'FAKE_REWARD_FIELD', AF.W.FAKE_REWARD, { ip: normIp(req.ip), reason: 'client sent: ' + bad.join(',') });
+        if (act === 'BLOCKED' || act === 'RESTRICTED') return res.status(403).json({ ok: false, ...secReply(act) });
+        return res.json({ ok: false, error: 'Invalid request.' });
+    }
+
     const tok = String(req.body.token || '');
-    if (!tok || tok.length > 64) return res.json({ ok: false, error: 'Invalid ad session.' });
+    if (!tok || tok.length > 64 || !/^[a-f0-9]+$/i.test(tok)) {
+        const act = await secRecord(u.id, 'INVALID_SESSION', AF.W.INVALID_TOKEN, { ip: normIp(req.ip), reason: 'malformed session id' });
+        if (act === 'BLOCKED' || act === 'RESTRICTED') return res.status(403).json({ ok: false, ...secReply(act) });
+        return res.json({ ok: false, error: 'Invalid ad session.' });
+    }
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
-    const now = Date.now();
-    // Token tabhi consume hoga jab Open ke baad kam az kam AD_MIN_WATCH_MS guzar chuka ho
-    // (jaldi back aakar claim karne par reward nahi milta). Cooldown nahi hai.
-    const done = await User.findOneAndUpdate(
-        {
-            id: u.id,
-            adTok: tok,
-            adTokAt: { $lte: now - AD_MIN_WATCH_MS, $gte: now - AD_TOKEN_TTL_MS }
-        },
-        { $set: { adTok: '', adLastClaim: now }, $inc: { balance: AD_REWARD, adsWatched: 1 } },
-        { new: true }
-    );
-    if (!done) {
-        const f = await User.findOne({ id: u.id }).select('adTok adTokAt').lean();
-        let msg = 'Ad was not completed. Please try again.';
-        if (!f || f.adTok !== tok) {
-            msg = 'Ad session expired. Please tap Open again.';
-        } else {
-            const watched = now - (Number(f.adTokAt) || 0);
-            if (watched < AD_MIN_WATCH_MS) {
-                const left = Math.ceil((AD_MIN_WATCH_MS - watched) / 1000);
-                msg = `Please watch the full ad. ${left}s remaining.`;
-            } else if (watched > AD_TOKEN_TTL_MS) {
-                msg = 'Ad session expired. Please tap Open again.';
-            }
+    const r = await withLock('adcl:' + u.id, async () => {
+        const now = Date.now();
+        // ATOMIC: session sirf ek baar OPEN -> CLAIMED ho sakta hai, aur sirf jab SERVER ke hisaab se 15s guzar chuke hon.
+        const s = await AdSession.findOneAndUpdate(
+            { token: tok, userId: u.id, status: 'OPEN', startedAt: { $lte: now - AD_MIN_WATCH_MS, $gte: now - AD_TOKEN_TTL_MS } },
+            { $set: { status: 'CLAIMED', claimedAt: now } },
+            { new: true }
+        );
+        if (!s) return { fail: await adClaimDiagnose(u, tok, now, req) };
+
+        // Reward credit (server config se). Fail ho to session wapas OPEN taake reward zaya na ho.
+        let done;
+        try {
+            done = await User.findOneAndUpdate(
+                { id: u.id },
+                { $set: { adTok: '', adLastClaim: now }, $inc: { balance: AD_REWARD, adsWatched: 1 } },
+                { new: true }
+            );
+            if (!done) throw new Error('user missing');
+        } catch (e) {
+            await AdSession.updateOne({ _id: s._id, status: 'CLAIMED' }, { $set: { status: 'OPEN', claimedAt: 0 } }).catch(() => {});
+            throw e;
         }
-        return res.json({ ok: false, error: msg });
+        return { s, done, now };
+    });
+
+    if (r.fail) {
+        if (r.fail.act === 'BLOCKED' || r.fail.act === 'RESTRICTED') return res.status(403).json({ ok: false, ...secReply(r.fail.act) });
+        return res.json({ ok: false, error: r.fail.msg });
     }
+    const { s, done } = r;
+
+    // Machine-like timing: claim hamesha lagbhag ek hi latency par aaye to shak
+    try {
+        const lat = r.now - s.startedAt - AD_MIN_WATCH_MS;
+        const e = claimLat.get(u.id) || { t: 0, arr: [] };
+        e.t = Date.now(); e.arr.push(lat); if (e.arr.length > 12) e.arr.shift();
+        claimLat.set(u.id, e);
+        if (AF.timingLooksMachine(e.arr)) {
+            e.arr = [];
+            secRecord(u.id, 'MACHINE_TIMING', AF.W.MACHINE_TIMING, { sessionId: s.token.slice(0, 8), txId: s.txId, ip: normIp(req.ip), reason: 'claim latency is constant across many ads' });
+        }
+    } catch (e2) { console.log('timing check error (ignored):', e2.message); }
 
     // NEW: Ads page ka har verified ad = +1 Weekly Contest point.
     // Reward pehle hi credit ho chuka hai, isliye contest point fail ho to bhi reward par asar nahi.
@@ -849,13 +1094,15 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
         if (cst.status === 'LIVE') await ctRecordPoint(cst, done);
     } catch (e) { console.log('Contest point error (ignored):', e.message); }
 
-    res.json({ ok: true, data: await userView(done), reward: AD_REWARD / U });
+    res.json({ ok: true, data: await userView(done), reward: AD_REWARD / U, txId: s.txId });
 }));
 
 // ---------- DAILY BONUS (1M, din me ek baar) ----------
 app.post('/api/daily', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    const sg = secGate(u, 'reward');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
@@ -899,6 +1146,8 @@ async function ytSubmit(req, res) {
 
 async function ytClaim(req, res) {
     const u = req.user;
+    const sg = secGate(u, 'reward');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
 
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
@@ -953,6 +1202,10 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     const address = String(req.body.address || '').trim();
 
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    // SECURITY_BLOCKED account: admin review hone tak withdraw band (balance safe rehta hai)
+    if (u.secStatus === 'SECURITY_BLOCKED') {
+        return res.status(403).json({ ok: false, code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (suspicious activity). Withdrawals are paused until admin review. Please contact support.' });
+    }
     if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.json({ ok: false, error: 'Invalid BEP-20 wallet address!' });
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW) return res.json({ ok: false, error: `Minimum withdrawal is ${fmtD(MIN_WITHDRAW)} ${COIN}!` });
 
@@ -1260,7 +1513,7 @@ app.get('/admin/logout', (req, res) => {
 });
 
 app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
-    const [totalUsers, verified, pending, agg] = await Promise.all([
+    const [totalUsers, verified, pending, agg, secBlocked, secReviewN] = await Promise.all([
         User.countDocuments(),
         User.countDocuments({ isVerified: true }),
         PendingRequest.find({}).sort({ _id: -1 }),
@@ -1275,7 +1528,9 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
             yt2: { $sum: { $cond: ['$tasks.yt2', 1, 0] } },
             join: { $sum: { $cond: ['$joinBonus', 1, 0] } },
             refs: { $sum: { $cond: [{ $isArray: '$referrals' }, { $size: '$referrals' }, 0] } }
-        } }])
+        } }]),
+        User.countDocuments({ secStatus: 'SECURITY_BLOCKED' }),
+        User.countDocuments({ secReview: true })
     ]);
     const s = agg[0] || { bal: 0, paid: 0, ads: 0, tg2: 0, tg3: 0, yt1: 0, yt2: 0, join: 0, refs: 0 };
     const totalAds = Number(s.ads) || 0;
@@ -1313,11 +1568,13 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 <p>💰 Balance: <b>${fmtD(found.balance)} ${COIN}</b> | 📤 Total Withdrawn: <b>${fmtD(found.totalWithdrawn)} ${COIN}</b></p>
 <p>✅ Verified: ${found.isVerified ? 'Yes' : 'No'} | 🚫 Banned: ${found.isBanned ? 'Yes' : 'No'} | 👥 Referrals (verified): ${fs.refs} | Referred by: ${esc(found.referredBy || 'Direct')} | Ref credited: ${found.refCredited ? 'Yes' : 'No'} | Device allowed: ${found.deviceOk ? 'Yes' : 'No'}</p>
 <p>👆 Today's lines: ${ts.done} / ${ROUNDS_PER_DAY} | 🎬 Ads watched: ${Number(found.adsWatched) || 0} | 🏦 Last wallet: <code>${esc(found.wallet || 'not linked')}</code></p>
+<p>🛡 Security: <b>${esc(found.secStatus || 'OK')}</b>${found.secReason ? ' (' + esc(found.secReason) + ')' : ''} | Review flag: ${found.secReview ? 'Yes' : 'No'} | Restricts: ${found.secRestrictCount || 0}</p>
 <div class="row"><input type="number" step="any" id="amt" placeholder="Amount (${COIN})">
 <button class="b g" data-act="bal" data-do="add" data-uid="${esc(found.id)}">+ Add</button>
 <button class="b r" data-act="bal" data-do="cut" data-uid="${esc(found.id)}">- Cut</button>
 <button class="b r" data-act="ban" data-do="ban" data-uid="${esc(found.id)}">Ban</button>
 <button class="b g" data-act="ban" data-do="unban" data-uid="${esc(found.id)}">Unban</button>
+<button class="b g" data-act="sec" data-do="unblock" data-uid="${esc(found.id)}">Unblock (Security)</button>
 <button class="b" data-act="dev" data-uid="${esc(found.id)}">Reset Device</button>
 <button class="b" data-act="wal" data-uid="${esc(found.id)}">Reset Wallet</button>
 <button class="b g" data-act="allowdev" data-uid="${esc(found.id)}">Allow Device</button>
@@ -1337,7 +1594,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 input,textarea{background:#05080f;border:1px solid #2a3a55;color:#fff;padding:10px;border-radius:8px;width:100%;font-size:14px}.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.row input{flex:1;min-width:120px}
 .b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:9px 14px;border-radius:8px;cursor:pointer}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}
 table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}.box{background:#05080f;padding:12px;border-radius:8px;border:1px solid #1d2a40;margin-top:10px;font-size:13px;line-height:1.8}</style></head><body>
-<div class="top"><h1>👑 BabyDoge TapFi Admin</h1><span><a class="lo" style="background:#19f5a5;color:#031410;margin-right:6px" href="/admin/contest">🏆 Weekly Contest</a><a class="lo" href="/admin/logout">Logout</a></span></div>
+<div class="top"><h1>👑 BabyDoge TapFi Admin</h1><span><a class="lo" style="background:#f59e0b;color:#031410;margin-right:6px" href="/admin/security">🛡 Security${secBlocked || secReviewN ? ' (' + secBlocked + '/' + secReviewN + ')' : ''}</a><a class="lo" style="background:#19f5a5;color:#031410;margin-right:6px" href="/admin/contest">🏆 Weekly Contest</a><a class="lo" href="/admin/logout">Logout</a></span></div>
 <p style="font-size:12px;margin-bottom:6px">${TOTP_ON ? '🔒 2FA: <b>ON</b>' : '⚠️ 2FA: <b style="color:#f59e0b">OFF</b> - <a href="/admin/2fa-setup" style="color:#19f5a5">Enable now</a>'}</p>
 <p style="font-size:12px;color:#7e8ba3;margin-bottom:6px;word-break:break-all">${payInfo}</p>
 <p style="font-size:12px;color:#7e8ba3;margin-bottom:12px;word-break:break-all">Webhook: <code>${esc(wh.url || 'NOT SET')}</code> | Pending: ${esc(wh.pending_update_count || 0)}${wh.last_error_message ? ' | <span style="color:#ef4444">Last error: ' + esc(wh.last_error_message) + '</span>' : ''} | Server: ${esc(PUBLIC_URL || 'PUBLIC_URL not set')}</p>
@@ -1370,6 +1627,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
 if(a==='req')d=await post('/admin/action',{reqId:b.dataset.id,action:b.dataset.do});
 else if(a==='bal'){const amount=document.getElementById('amt').value;if(!amount)return alert('Enter amount');d=await post('/admin/balance',{userId:b.dataset.uid,amount,action:b.dataset.do})}
 else if(a==='ban')d=await post('/admin/ban',{userId:b.dataset.uid,action:b.dataset.do});
+else if(a==='sec'){d=await post('/admin/security/action',{userId:b.dataset.uid,action:b.dataset.do})}
 else if(a==='dev'){if(!confirm('Reset device lock for this user?'))return;d=await post('/admin/resetdevice',{userId:b.dataset.uid})}
 else if(a==='wal'){if(!confirm('Unlink wallet for this user?'))return;d=await post('/admin/resetwallet',{userId:b.dataset.uid})}
 else if(a==='rep'){if(!confirm('Repair all missed referrals?'))return;d=await post('/admin/repairrefs',{})}
@@ -1475,6 +1733,73 @@ app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
         await sendMsg(id, message, undefined, false);
         await sleep(60);
     }
+}));
+
+// ---------- ADMIN: SECURITY (anti-fraud) ----------
+// Review / unblock / permanent ban. Auto-block sirf pakke saboot par hota hai; yahan se admin galti theek kar sakta hai.
+app.post('/admin/security/action', checkAdmin, wrap(async (req, res) => {
+    const userId = String(req.body.userId || '');
+    const action = String(req.body.action || '');
+    if (!userId || !['unblock', 'ban', 'clear', 'restrict'].includes(action)) return res.json({ ok: false, message: 'Invalid request' });
+    const now = Date.now();
+    let set;
+    if (action === 'unblock') set = { secStatus: 'OK', secReason: '', secUntil: 0, secScore: 0, secScoreAt: now, secRestrictCount: 0, secReview: false };
+    else if (action === 'clear') set = { secReview: false };
+    else if (action === 'ban') set = { isBanned: true, secReview: false };
+    else set = { secStatus: 'RESTRICTED', secReason: 'ADMIN: manual restriction', secAt: now, secUntil: now + AF.CFG.RESTRICT_MS, secReview: true };
+    const u = await User.findOneAndUpdate({ id: userId }, { $set: set }, { new: true });
+    if (!u) return res.json({ ok: false, message: 'User not found' });
+    await secLog(userId, 'ADMIN_' + action.toUpperCase(), { action: 'ADMIN_' + action.toUpperCase(), reason: 'by ' + String(ADMIN_USERNAME) });
+    if (action === 'unblock') sendMsg(u.id, '✅ Your account security review is complete. You can use the app normally again.');
+    if (action === 'ban') sendMsg(u.id, '🚫 <b>Account Banned</b> by admin.');
+    res.json({ ok: true, message: `Done: ${action}` });
+}));
+
+app.get('/admin/security', checkAdmin, wrap(async (req, res) => {
+    const now = Date.now(), d1 = now - 24 * 3600 * 1000;
+    const [flagged, logs, byType, nBlocked, nRestricted] = await Promise.all([
+        User.find({ $or: [{ secStatus: { $in: ['SECURITY_BLOCKED'] } }, { secStatus: 'RESTRICTED', secUntil: { $gt: now } }, { secReview: true }] },
+            { id: 1, username: 1, secStatus: 1, secReason: 1, secAt: 1, secUntil: 1, secScore: 1, secReview: 1, secRestrictCount: 1, balance: 1, adsWatched: 1, isBanned: 1 })
+            .sort({ secAt: -1 }).limit(100).lean(),
+        SecurityLog.find({}).sort({ at: -1 }).limit(60).lean(),
+        SecurityLog.aggregate([{ $match: { at: { $gt: d1 } } }, { $group: { _id: '$type', n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
+        User.countDocuments({ secStatus: 'SECURITY_BLOCKED' }),
+        User.countDocuments({ secStatus: 'RESTRICTED', secUntil: { $gt: now } })
+    ]);
+    const dt = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '-';
+    const cnt = t => (byType.find(x => x._id === t) || {}).n || 0;
+    const flaggedHtml = flagged.length ? `<table><tr><th>User</th><th>Status</th><th>Reason</th><th>When</th><th>Score</th><th>Ads</th><th>Action</th></tr>${flagged.map(x => {
+        const st = x.secStatus === 'RESTRICTED' && Number(x.secUntil) <= now ? 'OK' : (x.secStatus || 'OK');
+        return `<tr><td><code>${esc(x.id)}</code><br>${esc(x.username)}${x.isBanned ? ' 🚫' : ''}</td><td><b>${esc(st)}</b>${x.secReview ? '<br>📌 review' : ''}${st === 'RESTRICTED' ? '<br>until ' + dt(x.secUntil) : ''}</td><td>${esc(x.secReason || '-')}</td><td>${dt(x.secAt)}</td><td>${(Number(x.secScore) || 0).toFixed(1)}</td><td>${Number(x.adsWatched) || 0}</td>
+<td><button class="b g" data-uid="${esc(x.id)}" data-do="unblock">Unblock</button> <button class="b" data-uid="${esc(x.id)}" data-do="clear">Clear flag</button> <button class="b r" data-uid="${esc(x.id)}" data-do="ban">Ban</button></td></tr>`;
+    }).join('')}</table>` : '<p style="color:#7e8ba3;font-size:12px">No flagged accounts.</p>';
+    const logHtml = logs.length ? `<table><tr><th>Time</th><th>User</th><th>Type</th><th>Action</th><th>W</th><th>Session / Tx</th><th>Reason</th></tr>${logs.map(l =>
+        `<tr><td>${dt(l.at)}</td><td><code>${esc(l.userId)}</code></td><td>${esc(l.type)}</td><td>${esc(l.action)}</td><td>${l.weight}</td><td>${esc(l.sessionId || '')} ${esc(l.txId || '')}</td><td>${esc(l.reason || '')}</td></tr>`).join('')}</table>` : '<p style="color:#7e8ba3;font-size:12px">No security events yet.</p>';
+    const typeHtml = byType.length ? byType.map(x => `<span style="margin-right:12px">${esc(x._id)}: <b>${x.n}</b></span>`).join('') : '<span style="color:#7e8ba3">none</span>';
+    res.send(`<!DOCTYPE html><html><head><title>Security Admin</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#f59e0b;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.lo{background:#1d2a40;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
+.st{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:14px}.st small{color:#7e8ba3;font-size:11px;text-transform:uppercase}.st div{font-size:20px;font-weight:bold;color:#f59e0b;margin-top:6px}
+.card{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:16px;margin-bottom:16px;overflow-x:auto}.card h3{color:#f59e0b;margin:0 0 10px;font-size:15px}
+.b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:7px 10px;border-radius:8px;cursor:pointer;margin:2px 0}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}code{color:#19f5a5}</style></head><body>
+<div class="top"><h1>🛡 Security</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
+<div class="grid">
+<div class="st"><small>Blocked accounts</small><div>${nBlocked}</div></div>
+<div class="st"><small>Restricted now</small><div>${nRestricted}</div></div>
+<div class="st"><small>Duplicate claims 24h</small><div>${cnt('DUPLICATE_CLAIM')}</div></div>
+<div class="st"><small>Invalid sessions 24h</small><div>${cnt('INVALID_SESSION') + cnt('SESSION_MANIPULATION')}</div></div>
+<div class="st"><small>Early claims 24h</small><div>${cnt('EARLY_CLAIM')}</div></div>
+<div class="st"><small>Automation 24h</small><div>${cnt('AUTOMATION_UA') + cnt('MACHINE_TIMING') + cnt('RATE_SPAM')}</div></div></div>
+<div class="card"><h3>Last 24h by type</h3><p style="font-size:12px">${typeHtml}</p></div>
+<div class="card"><h3>🚩 Blocked / Restricted / Needs review</h3>${flaggedHtml}</div>
+<div class="card"><h3>📜 Recent security events</h3>${logHtml}</div>
+<script>
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-uid]');if(!b)return;
+if(b.dataset.do==='ban'&&!confirm('Permanently ban this user?'))return;
+const r=await fetch('/admin/security/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({userId:b.dataset.uid,action:b.dataset.do})});
+const d=await r.json();alert(d.message||'Done');location.reload()});
+</script></body></html>`);
 }));
 
 // =====================================================
@@ -1692,6 +2017,10 @@ app.post('/api/contest/ad/start', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!rl('ctstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    const sg = secGate(u, 'ads');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
+    const ua = await secUaCheck(u, req);
+    if (ua === 'BLOCKED' || ua === 'RESTRICTED') return res.status(403).json({ ok: false, ...secReply(ua) });
     const st = await ctEnsure();
     if (st.status !== 'LIVE') return res.json({ ok: false, error: 'Contest is not live right now.' });
     const guard = await guardCached(u);
@@ -1706,6 +2035,8 @@ app.post('/api/contest/ad/start', auth, wrap(async (req, res) => {
 
 app.post('/api/contest/ad/claim', auth, wrap(async (req, res) => {
     const u = req.user;
+    const sg = secGate(u, 'ads');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
     const tok = String(req.body.token || '');
     if (!tok || tok.length > 64) return res.json({ ok: false, error: 'Invalid ad session.' });
     const st = await ctEnsure();
@@ -1723,6 +2054,7 @@ app.post('/api/contest/ad/claim', auth, wrap(async (req, res) => {
         let msg = 'Ad session expired. Please tap Watch Ads again.';
         if (f && f.status === 'OPEN' && now - f.startedAt < CT_AD_MIN_WATCH_MS) {
             msg = `Please watch the full ad. ${Math.ceil((CT_AD_MIN_WATCH_MS - (now - f.startedAt)) / 1000)}s remaining.`;
+            secRecord(u.id, 'EARLY_CLAIM', AF.W.EARLY_CLAIM, { sessionId: tok.slice(0, 8), ip: normIp(req.ip), reason: 'contest ad claimed early' });
         }
         return res.json({ ok: false, error: msg });
     }
@@ -1737,7 +2069,8 @@ async function ctPickWinners(cid) {
         .sort({ points: -1, lastPointAt: 1 }).limit(2000).lean();
     const q = rows.filter(r => ctQualCount(r.days) >= CT_QUALIFY_DAYS).slice(0, 60);
     if (!q.length) return [];
-    const banned = new Set((await User.find({ id: { $in: q.map(r => r.userId) }, isBanned: true }, { id: 1 }).lean()).map(x => x.id));
+    // Banned ya SECURITY_BLOCKED users contest reward nahi pate
+    const banned = new Set((await User.find({ id: { $in: q.map(r => r.userId) }, $or: [{ isBanned: true }, { secStatus: 'SECURITY_BLOCKED' }] }, { id: 1 }).lean()).map(x => x.id));
     const out = [];
     for (const r of q) {
         if (out.length >= CT_PRIZES.length) break;
