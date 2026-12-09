@@ -2,7 +2,70 @@ const express = require('express');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const path = require('path');
-const AF = require('./antifraud');
+// ---------- ANTI-FRAUD HELPERS (pehle alag file antifraud.js thi, ab isi file me) ----------
+const AF = (() => {
+// Pure (database-free) anti-fraud helpers used by server.js. Kept separate so they can be unit tested.
+const CFG = {
+    RESTRICT_AT: 6,              // decayed score at which ad rewards get a temporary restriction
+    BLOCK_AT: 15,                // decayed score at which the account is SECURITY_BLOCKED
+    HARD_WEIGHT: 10,             // a single signal this strong blocks immediately (confirmed automation)
+    RESTRICT_MS: 30 * 60 * 1000, // temporary restriction length
+    MAX_RESTRICTS: 3,            // 3rd restriction => block (repeat offender)
+    HALF_LIFE_MS: 60 * 60 * 1000,// score halves every hour (old, innocent mistakes fade away)
+    MIN_TIMING_SAMPLES: 8, MACHINE_MEAN_MS: 2000, MACHINE_SD_MS: 50
+};
+// Signal weights
+const W = {
+    EARLY_CLAIM: 3,        // claim before the server-side 15s passed (frontend can never do this legitimately)
+    INVALID_TOKEN: 2,      // token does not exist at all
+    FOREIGN_TOKEN: 6,      // token belongs to another user (session manipulation)
+    REUSED_TOKEN: 3,       // claim of an already claimed session
+    REUSED_RACE: 1,        // same, but within 3s of the first claim (double tap)
+    FAKE_REWARD: 5,        // frontend tried to send reward / balance values
+    RATE_SPAM: 1,          // hit the ad rate limit
+    MACHINE_TIMING: 6,     // claim latency is suspiciously constant
+    OPEN_WHILE_ACTIVE: 0.5,// opened a new ad while the previous one is still running
+    NO_UA: 2,              // no User-Agent header
+    AUTOMATION_UA: 10      // headless browser / scripting library User-Agent
+};
+const AUTO_RE = /headless|phantomjs|puppeteer|playwright|selenium|webdriver|python-requests|python-urllib|aiohttp|httpx|curl\/|wget|axios|node-fetch|undici|okhttp\/|go-http-client|java\/|libwww|scrapy|postman|insomnia/i;
+const isAutomationUA = ua => AUTO_RE.test(String(ua || ''));
+function uaSignal(ua) {
+    if (!ua || !String(ua).trim()) return { type: 'NO_USER_AGENT', weight: W.NO_UA, reason: 'Missing User-Agent' };
+    if (isAutomationUA(ua)) return { type: 'AUTOMATION_UA', weight: W.AUTOMATION_UA, reason: 'Automation User-Agent: ' + String(ua).slice(0, 80) };
+    return null;
+}
+function decayScore(score, atMs, nowMs) {
+    score = Number(score) || 0;
+    if (score <= 0) return 0;
+    const dt = Math.max(0, (Number(nowMs) || 0) - (Number(atMs) || 0));
+    return score * Math.pow(0.5, dt / CFG.HALF_LIFE_MS);
+}
+// -> 'NONE' | 'RESTRICT' | 'BLOCK'
+function escalate({ score, restrictCount, weight }) {
+    if (weight >= CFG.HARD_WEIGHT || score >= CFG.BLOCK_AT) return 'BLOCK';
+    if (score >= CFG.RESTRICT_AT) return (restrictCount || 0) + 1 >= CFG.MAX_RESTRICTS ? 'BLOCK' : 'RESTRICT';
+    return 'NONE';
+}
+// samples = recent (claimTime - startTime - minWatch) in ms. Humans vary by seconds; scripts do not.
+function timingLooksMachine(samples) {
+    if (!Array.isArray(samples) || samples.length < CFG.MIN_TIMING_SAMPLES) return false;
+    const n = samples.length, m = samples.reduce((a, b) => a + b, 0) / n;
+    const sd = Math.sqrt(samples.reduce((a, b) => a + (b - m) * (b - m), 0) / n);
+    return m < CFG.MACHINE_MEAN_MS && sd < CFG.MACHINE_SD_MS;
+}
+// The frontend never sends amounts. Anything reward-like that differs from the server value is rejected.
+const REWARD_KEYS = ['reward', 'amount', 'rewardZex', 'rewardBD', 'reward_amount'];
+const FORBIDDEN_KEYS = ['balance', 'credit', 'points', 'status', 'txId', 'transactionId'];
+function badRewardFields(body, expected) {
+    const bad = [];
+    body = body && typeof body === 'object' ? body : {};
+    for (const k of REWARD_KEYS) if (k in body && Number(body[k]) !== Number(expected)) bad.push(k);
+    for (const k of FORBIDDEN_KEYS) if (k in body) bad.push(k);
+    return bad;
+}
+return { CFG, W, isAutomationUA, uaSignal, decayScore, escalate, timingLooksMachine, badRewardFields };
+})();
 
 const app = express();
 app.disable('x-powered-by');
