@@ -1664,7 +1664,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Action</th></tr>${reqRows}</table>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
 <div class="card"><h3>🛠 Referral Repair</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Missed referrals (user verified but referrer got no bonus) ko ek click me theek karo.</p><button class="b g" style="width:100%" data-act="rep">Repair All Referrals</button></div>
-<div class="card"><h3>📢 Broadcast</h3><textarea id="bc" rows="3" placeholder="Message to all users..."></textarea><button class="b" style="margin-top:10px;width:100%" data-act="bc">Send Broadcast</button></div>
+<div class="card"><h3>📢 Broadcast</h3><input id="bcimg" placeholder="🖼 Image link (optional) - direct link jaise https://i.ibb.co/xxxx/pic.jpg" style="width:100%;margin-bottom:10px"><textarea id="bc" rows="3" placeholder="Message / description to all users..."></textarea><button class="b" style="margin-top:10px;width:100%" data-act="bc">Send Broadcast</button></div>
 <script>
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();alert(d.message||'Done');return d}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;let d;
@@ -1678,7 +1678,7 @@ else if(a==='rep'){if(!confirm('Repair all missed referrals?'))return;d=await po
 else if(a==='cref'){d=await post('/admin/creditref',{userId:b.dataset.uid})}
 else if(a==='allowdev'){if(!confirm('Allow this user (skip fingerprint/IP matching)?'))return;d=await post('/admin/allowdevice',{userId:b.dataset.uid})}
 else if(a==='msg'){const message=document.getElementById('smsg').value;if(!message)return;d=await post('/admin/msg',{userId:b.dataset.uid,message})}
-else if(a==='bc'){const message=document.getElementById('bc').value;if(!message)return;if(!confirm('Send to all users?'))return;d=await post('/admin/broadcast',{message})}
+else if(a==='bc'){const message=document.getElementById('bc').value;const image=document.getElementById('bcimg').value.trim();if(!message&&!image)return;if(!confirm(image?'Send image + text to all users?':'Send to all users?'))return;d=await post('/admin/broadcast',{message,image})}
 if(a!=='msg'&&a!=='bc')location.reload()});
 </script></body></html>`);
 }));
@@ -1770,11 +1770,38 @@ app.post('/admin/msg', checkAdmin, wrap(async (req, res) => {
 
 app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
     const message = String(req.body.message || '').slice(0, 3500);
-    if (!message.trim()) return res.json({ ok: false, message: 'Empty message' });
+    const image = String(req.body.image || '').trim();
+    if (!message.trim() && !image) return res.json({ ok: false, message: 'Empty message' });
+
+    // Image link check: sirf http(s) direct image link (ibb.co ka page link direct image nahi hota)
+    if (image) {
+        let u;
+        try { u = new URL(image); } catch (e) { return res.json({ ok: false, message: 'Image link galat hai.' }); }
+        if (!/^https?:$/.test(u.protocol)) return res.json({ ok: false, message: 'Image link http/https hona chahiye.' });
+        if (u.hostname === 'ibb.co' || u.hostname === 'www.ibb.co') return res.json({ ok: false, message: 'ibb.co page link direct image nahi hai. i.ibb.co/... wala direct link lagao.' });
+    }
+
+    // Ek user ko bhejne ka tareeqa: image ho to photo + caption (1024 limit), lamba text alag message me
+    const sendOne = async (id) => {
+        if (!image) return sendMsg(id, message, undefined, false);
+        const capOk = message.length <= 1000;
+        const r = await tg('sendPhoto', { chat_id: id, photo: image, ...(capOk && message ? { caption: message } : {}) });
+        if (r.ok && !capOk && message) await sendMsg(id, message, undefined, false);
+        return r;
+    };
+
     const ids = (await User.find({ isBanned: false }, { id: 1 })).map(u => u.id);
-    res.json({ ok: true, message: `Broadcast started for ${ids.length} users.` });
-    for (const id of ids) {
-        await sendMsg(id, message, undefined, false);
+    if (!ids.length) return res.json({ ok: false, message: 'No users.' });
+
+    // Image broadcast: pehle ek user par test; image Telegram ko pasand na aaye to sab ko bhejne se pehle ruk jao
+    let first = null;
+    if (image) {
+        first = await sendOne(ids[0]);
+        if (!first.ok) return res.json({ ok: false, message: 'Image send nahi ho saki: ' + (first.description || 'unknown error') + '. Direct image link (.jpg/.png) lagao.' });
+    }
+    res.json({ ok: true, message: `Broadcast started for ${ids.length} users${image ? ' (image + text)' : ''}.` });
+    for (let i = first ? 1 : 0; i < ids.length; i++) {
+        await sendOne(ids[i]);
         await sleep(60);
     }
 }));
