@@ -1778,14 +1778,30 @@ app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
         let u;
         try { u = new URL(image); } catch (e) { return res.json({ ok: false, message: 'Image link galat hai.' }); }
         if (!/^https?:$/.test(u.protocol)) return res.json({ ok: false, message: 'Image link http/https hona chahiye.' });
-        if (u.hostname === 'ibb.co' || u.hostname === 'www.ibb.co') return res.json({ ok: false, message: 'ibb.co page link direct image nahi hai. i.ibb.co/... wala direct link lagao.' });
+    }
+
+    // ibb.co page link ho to usse direct image link (og:image) khud nikal lo
+    let imageUrl = image;
+    if (image) {
+        const host = new URL(image).hostname;
+        if (host === 'ibb.co' || host === 'www.ibb.co') {
+            try {
+                const pr = await fetch(image, { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+                const html = await pr.text();
+                const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+                if (!m) return res.json({ ok: false, message: 'ibb.co page se image nahi mili. Image ka "Direct link" (i.ibb.co/...) copy karke lagao.' });
+                imageUrl = m[1].replace(/&amp;/g, '&');
+            } catch (e) {
+                return res.json({ ok: false, message: 'ibb.co link khul nahi saka. Direct link (i.ibb.co/...) lagao.' });
+            }
+        }
     }
 
     // Ek user ko bhejne ka tareeqa: image ho to photo + caption (1024 limit), lamba text alag message me
     const sendOne = async (id) => {
         if (!image) return sendMsg(id, message, undefined, false);
         const capOk = message.length <= 1000;
-        const r = await tg('sendPhoto', { chat_id: id, photo: image, ...(capOk && message ? { caption: message } : {}) });
+        const r = await tg('sendPhoto', { chat_id: id, photo: imageUrl, ...(capOk && message ? { caption: message } : {}) });
         if (r.ok && !capOk && message) await sendMsg(id, message, undefined, false);
         return r;
     };
