@@ -3,29 +3,26 @@ const mongoose = require('mongoose');
 const crypto = require('crypto');
 const path = require('path');
 // ---------- ANTI-FRAUD HELPERS (pehle alag file antifraud.js thi, ab isi file me) ----------
+// RULE: sirf AUTO-CLICK BOT / SCRIPT use karne wale user flag + block hote hain.
+// Normal user (multiple ads kholna, double tap, tez click, wagera) kabhi flag ya block nahi hota.
 const AF = (() => {
-// Pure (database-free) anti-fraud helpers used by server.js. Kept separate so they can be unit tested.
 const CFG = {
-    RESTRICT_AT: 6,              // decayed score at which ad rewards get a temporary restriction
-    BLOCK_AT: 15,                // decayed score at which the account is SECURITY_BLOCKED
-    HARD_WEIGHT: 10,             // a single signal this strong blocks immediately (confirmed automation)
-    RESTRICT_MS: 30 * 60 * 1000, // temporary restriction length
-    MAX_RESTRICTS: 3,            // 3rd restriction => block (repeat offender)
-    HALF_LIFE_MS: 60 * 60 * 1000,// score halves every hour (old, innocent mistakes fade away)
+    RESTRICT_AT: Infinity,       // temporary restriction BAND (kisi normal user ko restrict nahi karte)
+    BLOCK_AT: 15,                // decayed score at which the account is SECURITY_BLOCKED (sirf bot/script ke pakke signals)
+    HARD_WEIGHT: 10,             // a single signal this strong blocks immediately (confirmed bot / script)
+    RESTRICT_MS: 30 * 60 * 1000, // (admin manual restriction ke liye)
+    MAX_RESTRICTS: 3,
+    HALF_LIFE_MS: 60 * 60 * 1000,// score halves every hour
     MIN_TIMING_SAMPLES: 8, MACHINE_MEAN_MS: 2000, MACHINE_SD_MS: 50
 };
-// Signal weights
+// Signal weights (sirf bot / script wale signals)
 const W = {
-    EARLY_CLAIM: 3,        // claim before the server-side 15s passed (frontend can never do this legitimately)
-    INVALID_TOKEN: 2,      // token does not exist at all
-    FOREIGN_TOKEN: 6,      // token belongs to another user (session manipulation)
-    REUSED_TOKEN: 3,       // claim of an already claimed session
-    REUSED_RACE: 1,        // same, but within 3s of the first claim (double tap)
-    FAKE_REWARD: 5,        // frontend tried to send reward / balance values
-    RATE_SPAM: 1,          // hit the ad rate limit
-    MACHINE_TIMING: 6,     // claim latency is suspiciously constant
-    OPEN_WHILE_ACTIVE: 0.5,// opened a new ad while the previous one is still running
-    NO_UA: 2,              // no User-Agent header
+    EARLY_CLAIM: 5,        // claim before the server-side 15s passed (asli frontend kabhi aisa nahi karta, sirf script)
+    INVALID_TOKEN: 5,      // token does not exist at all (script / fake request)
+    FOREIGN_TOKEN: 10,     // token belongs to another user (session manipulation = script)
+    FAKE_REWARD: 10,       // frontend tried to send reward / balance values (tampering = script)
+    MACHINE_TIMING: 10,    // claim latency is suspiciously constant (auto-clicker bot)
+    NO_UA: 5,              // no User-Agent header (scripts)
     AUTOMATION_UA: 10      // headless browser / scripting library User-Agent
 };
 const AUTO_RE = /headless|phantomjs|puppeteer|playwright|selenium|webdriver|python-requests|python-urllib|aiohttp|httpx|curl\/|wget|axios|node-fetch|undici|okhttp\/|go-http-client|java\/|libwww|scrapy|postman|insomnia/i;
@@ -204,14 +201,14 @@ const UserSchema = new mongoose.Schema({
     withdrawals: { type: Array, default: [] },
     contestPaid: { type: [String], default: [] },       // weekly contest rewards jo mil chuke (double payment se bachao)
     // ---- SECURITY (anti-fraud). Purane users ko default values milti hain, balance/history ko kuch nahi hota ----
-    secStatus: { type: String, default: 'OK' },        // OK | RESTRICTED (temporary) | SECURITY_BLOCKED
+    secStatus: { type: String, default: 'OK' },        // OK | RESTRICTED (admin manual) | SECURITY_BLOCKED (bot/script)
     secReason: { type: String, default: '' },
     secAt: { type: Number, default: 0 },
     secUntil: { type: Number, default: 0 },            // RESTRICTED kab tak (ms)
     secScore: { type: Number, default: 0 },            // suspicion score (time ke saath kam hota hai)
     secScoreAt: { type: Number, default: 0 },
     secRestrictCount: { type: Number, default: 0 },
-    secReview: { type: Boolean, default: false },      // admin review ke liye flag
+    secReview: { type: Boolean, default: false },      // admin review ke liye flag (sirf bot/script par)
     createdAt: { type: Number, default: Date.now }
 });
 // NOTE: wallet unique index hata diya (multiple wallets allowed).
@@ -295,6 +292,20 @@ SecurityLogSchema.index({ userId: 1, at: -1 });
 SecurityLogSchema.index({ type: 1, at: -1 });
 const SecurityLog = mongoose.model('SecurityLog', SecurityLogSchema);
 
+// ONE-TIME CLEANUP (har start par safe): purane galat flags hata do.
+// Ab sirf bot/script wale users flag/block hote hain, isliye normal users ke purane flags (review / restricted) saaf kiye jate hain.
+// SECURITY_BLOCKED users ko ye TOUCH NAHI karta. Purane "noise" logs (jo bot/script nahi the) bhi delete hote hain.
+mongoose.connection.on('open', async () => {
+    try {
+        const cf = await User.collection.updateMany(
+            { secStatus: { $in: ['OK', 'RESTRICTED'] }, $or: [{ secReview: true }, { secStatus: 'RESTRICTED' }] },
+            { $set: { secStatus: 'OK', secReason: '', secUntil: 0, secScore: 0, secRestrictCount: 0, secReview: false } }
+        );
+        const cl = await SecurityLog.collection.deleteMany({ type: { $in: ['OPEN_WHILE_ACTIVE', 'DUPLICATE_CLAIM', 'RATE_SPAM', 'MULTI_ACCOUNT_SUSPECT', 'REFERRAL_SAME_DEVICE'] } });
+        console.log('🛡 Old flags cleared ->', cf.modifiedCount, '| noise logs removed ->', cl.deletedCount);
+    } catch (e) { console.log('Security cleanup error (ignored):', e.message); }
+});
+
 // ---------- MULTIPLE ACCOUNT DETECTION (1 device = 1 account) ----------
 const DEVICE_LOCK = true;   // false = detection band
 const FP_LOCK = true;       // phone fingerprint se bhi block. Galat block par admin "Allow Device" use kare.
@@ -337,7 +348,7 @@ async function deviceConflict(userId, deviceId, fp, fp2, ip, skipFp) {
     if (others.length) {
         const oldestOther = Math.min(...others.map(o => o.createdAt));
         if (!mine || mine.createdAt >= oldestOther) {
-            // Admin ke liye log: kis account se kyun match hua (har pair ek hi baar)
+            // Sirf console log (flag / review NAHI: multi-account wala user bot/script nahi hota)
             const first = others.find(o => o.createdAt === oldestOther) || others[0];
             const lk = userId + '>' + first.userId;
             if (!conflictLogged.has(lk)) {
@@ -345,9 +356,6 @@ async function deviceConflict(userId, deviceId, fp, fp2, ip, skipFp) {
                 conflictLogged.add(lk);
                 const why = others.some(o => o.deviceId === deviceId) ? 'same deviceId' : 'same fingerprint + IP';
                 console.log(`🚫 Multi-account: user ${userId} blocked, matches older user ${first.userId} (${why})`);
-                // Admin review ke liye flag (ban nahi: sirf shak)
-                secLog(userId, 'MULTI_ACCOUNT_SUSPECT', { reason: `matches older user ${first.userId} (${why})`, ip });
-                User.updateOne({ id: userId }, { $set: { secReview: true } }).catch(() => {});
             }
             return 'conflict';
         }
@@ -387,7 +395,6 @@ const nonces = new Map();      // nonce -> expiry
 const guardAt = new Map();     // userId -> last channel-check time (tap ke liye cache)
 const meCheckAt = new Map();   // userId -> last background channel-check time (/api/me ke liye)
 const claimLat = new Map();    // userId -> { t, arr } claim latency samples (machine-timing detection)
-const spamLogAt = new Map();   // userId -> last rate-spam record time (throttle)
 const NONCE_TTL = 20 * 60 * 1000;
 
 setInterval(() => {
@@ -397,7 +404,6 @@ setInterval(() => {
     for (const [k, t] of guardAt) if (now - t > 3600000) guardAt.delete(k);
     for (const [k, t] of meCheckAt) if (now - t > 3600000) meCheckAt.delete(k);
     for (const [k, e] of claimLat) if (now - e.t > 3600000) claimLat.delete(k);
-    for (const [k, t] of spamLogAt) if (now - t > 600000) spamLogAt.delete(k);
 }, 60000).unref();
 
 // Ek user ke tap requests ek ke baad ek chalte hain (double-credit / race se bachao)
@@ -414,8 +420,9 @@ async function withLock(key, fn) {
 }
 
 // ---------- SECURITY ENGINE ----------
-// Har shak wala signal ek weight ke saath score me judta hai (score time ke saath kam hota hai).
-// Score >= RESTRICT_AT => ads temporarily restricted + admin review. Score >= BLOCK_AT / confirmed automation => SECURITY_BLOCKED.
+// SIRF bot / script ke signals yahan record hote hain (AUTOMATION_UA, MACHINE_TIMING, FAKE_REWARD, EARLY_CLAIM, INVALID/FOREIGN session, NO_UA).
+// Pakka saboot (weight >= 10) ya score >= 15 par account SECURITY_BLOCKED + admin review flag.
+// Normal user ki koi harkat (multiple ads, double tap, tez click) yahan record hi nahi hoti.
 // returns 'LOG' | 'RESTRICTED' | 'BLOCKED'
 async function secRecord(userId, type, weight, ctx = {}) {
     try {
@@ -448,7 +455,7 @@ async function secRecord(userId, type, weight, ctx = {}) {
 function secGate(u, kind = 'ads') {
     if (!u) return null;
     if (u.secStatus === 'SECURITY_BLOCKED') {
-        return { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (suspicious activity). Please contact support for review.' };
+        return { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (bot / script activity detected). Please contact support for review.' };
     }
     if (kind === 'ads' && u.secStatus === 'RESTRICTED' && Number(u.secUntil) > Date.now()) {
         return { code: 'SECURITY_RESTRICTED', error: 'Ad rewards are temporarily restricted while we review unusual activity. Please try again later.' };
@@ -456,16 +463,11 @@ function secGate(u, kind = 'ads') {
     return null;
 }
 const secReply = (action) => action === 'BLOCKED'
-    ? { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (suspicious activity). Please contact support for review.' }
+    ? { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (bot / script activity detected). Please contact support for review.' }
     : { code: 'SECURITY_RESTRICTED', error: 'Ad rewards are temporarily restricted while we review unusual activity. Please try again later.' };
 
-// Rate limit hit = spam signal (har 10 second me ek baar record hota hai)
-function secSpam(userId, where, req) {
-    const now = Date.now();
-    if (now - (spamLogAt.get(userId) || 0) < 10000) return;
-    spamLogAt.set(userId, now);
-    secRecord(userId, 'RATE_SPAM', AF.W.RATE_SPAM, { reason: where, ip: normIp(req.ip) });
-}
+// Rate limit hit ab koi signal nahi (normal user bhi tez click kar sakta hai). Request sirf reject hoti hai, flag nahi.
+function secSpam(userId, where, req) { /* no-op: rate limit != bot */ }
 
 // User-Agent check (headless/scripting library). returns null | 'BLOCKED' | 'RESTRICTED' | 'LOG'
 async function secUaCheck(u, req) {
@@ -755,19 +757,6 @@ const statsLine = s =>
     `🎬 Ads Watched: <b>${s.ads || 0}</b>\n` +
     `📤 Total Withdrawn: <b>${fmtD(s.totalWithdrawn)} ${COIN}</b> (${s.paidCount} paid)`;
 
-// Referral abuse signal: referrer aur naya user same device fingerprint + IP par ho to admin review flag (ban nahi, bonus nahi rukta)
-async function secReferralCheck(userId, refId) {
-    try {
-        const devs = await Device.find({ userId: { $in: [userId, refId] } }, { userId: 1, fp: 1, fp2: 1, ip: 1 }).lean();
-        const a = devs.filter(d => d.userId === userId), b = devs.filter(d => d.userId === refId);
-        const same = a.some(x => b.some(y => x.fp && x.fp2 && x.ip && x.fp === y.fp && x.fp2 === y.fp2 && x.ip === y.ip));
-        if (same) {
-            await secLog(refId, 'REFERRAL_SAME_DEVICE', { reason: `referred user ${userId} shares fingerprint + IP with referrer` });
-            await User.updateMany({ id: { $in: [userId, refId] } }, { $set: { secReview: true } });
-        }
-    } catch (e) { console.log('secReferralCheck error (ignored):', e.message); }
-}
-
 // ---------- REFERRAL CREDIT (FIXED) ----------
 // Naya user verify hote hi referrer ko bonus + notification milta hai.
 // Sirf ek baar credit hota hai (refCredited flag se atomic claim). Fail par flag wapas false.
@@ -806,7 +795,6 @@ async function creditReferral(userId) {
         if (!ref) throw new Error('referrer not found');
 
         console.log(`✅ Referral credited: ${u.id} -> ${ref.id}`);
-        secReferralCheck(u.id, ref.id);   // fire and forget: sirf admin review flag
 
         sendMsg(ref.id,
             `🎉 <b>New Referral Joined!</b>\n\n` +
@@ -846,7 +834,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v12-antifraud' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v13-antifraud-bots-only' }));
 
 // ---------- USER API ----------
 
@@ -995,12 +983,12 @@ app.post('/api/task', auth, wrap(async (req, res) => {
     res.json({ ok: true, data: await userView(done) });
 }));
 
-// ---------- WATCH ADS: start / claim (ANTI-FRAUD) ----------
+// ---------- WATCH ADS: start / claim (ANTI-FRAUD: sirf bot/script block) ----------
 // start: user "Open" dabata hai -> SERVER ek unique session (token + txId) banata hai, start time server clock se.
 // claim: ad poora dekhne ke baad "Claim" -> session tabhi consume hota hai jab SERVER ke hisaab se 15s guzar chuke hon.
 //   * ek session = ek reward (token/txId unique + atomic status OPEN -> CLAIMED)
 //   * reward hamesha server config (AD_REWARD) se, frontend ki koi value kabhi nahi
-//   * har galat/shak wali harkat security score me judti hai (auto restrict / auto block)
+//   * normal user (multiple ads, double tap) ko kabhi flag/block nahi kiya jata; sirf bot/script ke signals score me judte hain
 // Claim ke baad koi cooldown nahi: next ad foran open ho sakta hai.
 // NEW: har successful claim Weekly Contest me bhi +1 point deta hai (neeche ctRecordPoint).
 app.post('/api/ad/start', auth, wrap(async (req, res) => {
@@ -1010,7 +998,6 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
     if (sg) return res.status(403).json({ ok: false, ...sg });
 
     if (!rl('adstart:' + u.id, 8, 60000)) {
-        secSpam(u.id, 'ad/start rate limit', req);
         return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
     }
     const ua = await secUaCheck(u, req);
@@ -1026,12 +1013,10 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
     }
 
     const out = await withLock('adst:' + u.id, async () => {
-        // Pichla ad abhi chal raha ho (15s se kam) to naya ad nahi khulega
+        // Pichla ad abhi chal raha ho (15s se kam) to naya ad nahi khulega (sirf message, koi flag nahi)
         const open = await AdSession.findOne({ userId: u.id, status: 'OPEN', startedAt: { $gt: now - AD_MIN_WATCH_MS } }).lean();
         if (open) {
             const left = Math.ceil((AD_MIN_WATCH_MS - (now - open.startedAt)) / 1000);
-            const act = await secRecord(u.id, 'OPEN_WHILE_ACTIVE', AF.W.OPEN_WHILE_ACTIVE, { sessionId: open.token.slice(0, 8), ip: normIp(req.ip), reason: 'new ad opened while previous still running' });
-            if (act === 'BLOCKED' || act === 'RESTRICTED') return { sec: act };
             return { error: `Please finish the current ad first. ${left}s remaining.` };
         }
         // Purane (adhoore / abandoned) sessions expire kar do
@@ -1046,7 +1031,7 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
     res.json({ ok: true, token: out.token, txId: out.txId, reward: AD_REWARD / U, minWatch: AD_MIN_WATCH_MS });
 }));
 
-// Claim fail hone ki wajah + security signal
+// Claim fail hone ki wajah (+ sirf bot/script wale signals record hote hain)
 async function adClaimDiagnose(u, tok, now, req) {
     const ip = normIp(req.ip);
     const f = await AdSession.findOne({ token: tok }).lean();
@@ -1060,11 +1045,8 @@ async function adClaimDiagnose(u, tok, now, req) {
         const act = await secRecord(u.id, 'SESSION_MANIPULATION', AF.W.FOREIGN_TOKEN, { sessionId: sid, txId: f.txId, ip, reason: 'session belongs to another user' });
         return { msg: expired, act };
     }
-    if (f.status === 'CLAIMED') {
-        const race = now - (f.claimedAt || 0) < 3000;
-        const act = await secRecord(u.id, 'DUPLICATE_CLAIM', race ? AF.W.REUSED_RACE : AF.W.REUSED_TOKEN, { sessionId: sid, txId: f.txId, ip, reason: race ? 'double request within 3s' : 'session already claimed' });
-        return { msg: 'Ad session expired. This ad was already claimed.', act };
-    }
+    // Duplicate / double tap = normal user ki galti, flag nahi
+    if (f.status === 'CLAIMED') return { msg: 'Ad session expired. This ad was already claimed.', act: 'LOG' };
     if (f.status === 'EXPIRED') return { msg: expired, act: 'LOG' };
     // OPEN
     const watched = now - (Number(f.startedAt) || 0);
@@ -1083,7 +1065,6 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
     if (sg) return res.status(403).json({ ok: false, ...sg });
 
     if (!rl('adclaim:' + u.id, 20, 60000)) {
-        secSpam(u.id, 'ad/claim rate limit', req);
         return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
     }
     const ua = await secUaCheck(u, req);
@@ -1138,7 +1119,7 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
     }
     const { s, done } = r;
 
-    // Machine-like timing: claim hamesha lagbhag ek hi latency par aaye to shak
+    // Machine-like timing (auto-clicker bot): claim hamesha lagbhag ek hi latency par aaye to block
     try {
         const lat = r.now - s.startedAt - AD_MIN_WATCH_MS;
         const e = claimLat.get(u.id) || { t: 0, arr: [] };
@@ -1146,7 +1127,7 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
         claimLat.set(u.id, e);
         if (AF.timingLooksMachine(e.arr)) {
             e.arr = [];
-            secRecord(u.id, 'MACHINE_TIMING', AF.W.MACHINE_TIMING, { sessionId: s.token.slice(0, 8), txId: s.txId, ip: normIp(req.ip), reason: 'claim latency is constant across many ads' });
+            secRecord(u.id, 'MACHINE_TIMING', AF.W.MACHINE_TIMING, { sessionId: s.token.slice(0, 8), txId: s.txId, ip: normIp(req.ip), reason: 'claim latency is constant across many ads (auto-clicker)' });
         }
     } catch (e2) { console.log('timing check error (ignored):', e2.message); }
 
@@ -1265,9 +1246,9 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     const address = String(req.body.address || '').trim();
 
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
-    // SECURITY_BLOCKED account: admin review hone tak withdraw band (balance safe rehta hai)
+    // SECURITY_BLOCKED account (bot/script): admin review hone tak withdraw band (balance safe rehta hai)
     if (u.secStatus === 'SECURITY_BLOCKED') {
-        return res.status(403).json({ ok: false, code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (suspicious activity). Withdrawals are paused until admin review. Please contact support.' });
+        return res.status(403).json({ ok: false, code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (bot / script activity detected). Withdrawals are paused until admin review. Please contact support.' });
     }
     if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.json({ ok: false, error: 'Invalid BEP-20 wallet address!' });
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW) return res.json({ ok: false, error: `Minimum withdrawal is ${fmtD(MIN_WITHDRAW)} ${COIN}!` });
@@ -1799,7 +1780,7 @@ app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
 }));
 
 // ---------- ADMIN: SECURITY (anti-fraud) ----------
-// Review / unblock / permanent ban. Auto-block sirf pakke saboot par hota hai; yahan se admin galti theek kar sakta hai.
+// Review / unblock / permanent ban. Auto-block sirf bot/script ke pakke saboot par hota hai; yahan se admin galti theek kar sakta hai.
 app.post('/admin/security/action', checkAdmin, wrap(async (req, res) => {
     const userId = String(req.body.userId || '');
     const action = String(req.body.action || '');
@@ -1846,14 +1827,14 @@ app.get('/admin/security', checkAdmin, wrap(async (req, res) => {
 .card{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:16px;margin-bottom:16px;overflow-x:auto}.card h3{color:#f59e0b;margin:0 0 10px;font-size:15px}
 .b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:7px 10px;border-radius:8px;cursor:pointer;margin:2px 0}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}
 table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}code{color:#19f5a5}</style></head><body>
-<div class="top"><h1>🛡 Security</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
+<div class="top"><h1>🛡 Security (bots / scripts only)</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
 <div class="grid">
 <div class="st"><small>Blocked accounts</small><div>${nBlocked}</div></div>
 <div class="st"><small>Restricted now</small><div>${nRestricted}</div></div>
-<div class="st"><small>Duplicate claims 24h</small><div>${cnt('DUPLICATE_CLAIM')}</div></div>
 <div class="st"><small>Invalid sessions 24h</small><div>${cnt('INVALID_SESSION') + cnt('SESSION_MANIPULATION')}</div></div>
 <div class="st"><small>Early claims 24h</small><div>${cnt('EARLY_CLAIM')}</div></div>
-<div class="st"><small>Automation 24h</small><div>${cnt('AUTOMATION_UA') + cnt('MACHINE_TIMING') + cnt('RATE_SPAM')}</div></div></div>
+<div class="st"><small>Automation 24h</small><div>${cnt('AUTOMATION_UA') + cnt('MACHINE_TIMING') + cnt('NO_USER_AGENT')}</div></div>
+<div class="st"><small>Fake reward 24h</small><div>${cnt('FAKE_REWARD_FIELD')}</div></div></div>
 <div class="card"><h3>Last 24h by type</h3><p style="font-size:12px">${typeHtml}</p></div>
 <div class="card"><h3>🚩 Blocked / Restricted / Needs review</h3>${flaggedHtml}</div>
 <div class="card"><h3>📜 Recent security events</h3>${logHtml}</div>
