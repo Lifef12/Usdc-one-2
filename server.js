@@ -67,6 +67,17 @@ return { CFG, W, isAutomationUA, uaSignal, decayScore, escalate, timingLooksMach
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+// Real user IP: Render, Cloudflare ke peeche hai. Cloudflare asal IP 'cf-connecting-ip' me deta hai.
+// (Pehle sab users ek hi proxy IP par dikhte the => IP rate-limit / multi-account IP match galat ho sakta tha)
+app.use((req, res, next) => {
+    const c = String(req.headers['cf-connecting-ip'] || '').trim();
+    if (c && c.length < 64) { try { Object.defineProperty(req, 'ip', { value: c, configurable: true }); } catch (e) { /* ignore */ } }
+    next();
+});
+
+// Crash se bachao: koi bhi background error poore server ko gira deta hai => Render restart => sab users ko "Network error".
+process.on('unhandledRejection', e => console.log('⚠️ unhandledRejection (ignored):', e && e.message ? e.message : e));
+process.on('uncaughtException', e => console.log('⚠️ uncaughtException (ignored):', e && e.message ? e.message : e));
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const ADMIN_ID = String(process.env.ADMIN_ID || '6959332288');
@@ -825,6 +836,7 @@ app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-init-data, x-device-id, x-device-fp, x-device-fp2, x-ts, x-nonce');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Max-Age', '86400');   // preflight 1 din cache: har request se pehle OPTIONS nahi
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
 });
@@ -2483,7 +2495,7 @@ app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'Not foun
 // ---------- START ----------
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, async () => {
+const httpServer = app.listen(PORT, async () => {
     console.log(`Server running on port ${PORT}`);
     if (PUBLIC_URL.startsWith('https://')) {
         const r = await tg('setWebhook', {
@@ -2502,3 +2514,7 @@ app.listen(PORT, async () => {
         console.log('⚠️ PUBLIC_URL (https) not set - webhook not configured.');
     }
 });
+// Render ka load balancer connection ~60s tak kholta hai; Node ka default 5s hai => beech me connection toot jata hai
+// aur kuch users ko random "Network error / 502" aata hai. Isliye Node ko LB se zyada rakho.
+httpServer.keepAliveTimeout = 65 * 1000;
+httpServer.headersTimeout = 66 * 1000;
