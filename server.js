@@ -114,6 +114,10 @@ const AD_REWARD = 100000 * U;          // 100,000 BabyDoge per ad (change here)
 const AD_COOLDOWN_MS = 0;             // claim ke baad koi wait nahi: next ad foran open hota hai
 const AD_MIN_WATCH_MS = 15 * 1000;    // Open ke baad itna time guzarna lazmi (ad ka poora time = 15s)
 const AD_TOKEN_TTL_MS = 10 * 60 * 1000;
+// Monetag S2S postback (official: GET request, secret URL query me). Env: MONETAG_POSTBACK_SECRET (zaroori), MONETAG_ZONE_ID, MONETAG_REQUIRE_POSTBACK
+const MONETAG_ZONE_ID = String(process.env.MONETAG_ZONE_ID || '12452666');
+const MONETAG_POSTBACK_SECRET = String(process.env.MONETAG_POSTBACK_SECRET || '');
+const MONETAG_REQUIRE_POSTBACK = String(process.env.MONETAG_REQUIRE_POSTBACK || 'false') === 'true';
 const AD_MAX_PER_HOUR = 30;          // ek ghante me max verified ad claims
 const AD_MAX_PER_DAY = 300;         // ek din me max verified ad claims
 const AD_NEXT_MIN_MS = 2000;        // claim ke baad agla ad 2s se pehle open = script signal
@@ -287,6 +291,9 @@ const AdSession = mongoose.model('AdSession', new mongoose.Schema({
     startedAt: { type: Number, default: Date.now },     // SERVER time
     claimedAt: { type: Number, default: 0 },
     reward: { type: Number, default: 0 },                // micro-units (server config)
+    monetagOk: { type: Boolean, default: false },        // Monetag postback ne valued impression confirm kiya
+    monetagAt: { type: Number, default: 0 },
+    monetagPrice: { type: Number, default: 0 },          // estimated_price (sirf record, reward isse nahi)
     ip: { type: String, default: '' },
     ua: { type: String, default: '' },
     createdAt: { type: Date, default: Date.now, expires: 30 * 24 * 3600 }
@@ -1120,6 +1127,10 @@ app.post('/api/ad/claim', auth, wrap(async (req, res) => {
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
+    if (MONETAG_REQUIRE_POSTBACK) {
+        const conf = await AdSession.findOne({ token: tok, userId: u.id, monetagOk: true }, { _id: 1 }).lean();
+        if (!conf) return res.json({ ok: false, error: 'Ad not confirmed yet. Please wait a few seconds and tap Claim again.' });
+    }
     const r = await withLock('adcl:' + u.id, async () => {
         const now = Date.now();
         // ATOMIC: session sirf ek baar OPEN -> CLAIMED ho sakta hai, aur sirf jab SERVER ke hisaab se 15s guzar chuke hon.
@@ -2636,6 +2647,83 @@ app.post('/admin/ads-list/bulk', checkAdmin, wrap(async (req, res) => {
         await sleep(60);
     }
 }));
+
+// ---------- MONETAG S2S POSTBACK (fraud tracking + verification) ----------
+// Har postback DB me save hota hai (MonetagPostback). Dedupe: ymid|event_type|reward_event_type unique.
+const MonetagPostback = mongoose.models.MonetagPostback || mongoose.model('MonetagPostback', new mongoose.Schema({
+    dedupeKey: { type: String, required: true, unique: true },
+    ymid: { type: String, default: '', index: true },
+    eventType: { type: String, default: '' },
+    rewardEventType: { type: String, default: '' },
+    zoneId: { type: String, default: '' },
+    subZoneId: { type: String, default: '' },
+    requestVar: { type: String, default: '' },
+    telegramId: { type: String, default: '' },
+    estimatedPrice: { type: String, default: '' },
+    verdict: { type: String, default: '' },              // ACCEPTED | IGNORED | REJECTED
+    reason: { type: String, default: '' },
+    ip: { type: String, default: '' },
+    ua: { type: String, default: '' },
+    at: { type: Number, default: Date.now }
+}));
+
+function mtSafeEq(a, b) {
+    const x = crypto.createHash('sha256').update(String(a)).digest();
+    const y = crypto.createHash('sha256').update(String(b)).digest();
+    return crypto.timingSafeEqual(x, y);
+}
+
+// Monetag GET request. Secret galat ho to 403 (Monetag ke docs ke mutabiq). Baaki sab par 200 (retry storm na ho).
+app.get('/api/monetag/postback', async (req, res) => {
+    try {
+        if (!MONETAG_POSTBACK_SECRET) return res.sendStatus(503);
+        const q = req.query || {};
+        const given = String(q.secret || '');
+        if (!given || !mtSafeEq(given, MONETAG_POSTBACK_SECRET)) {
+            console.log('Monetag postback rejected: bad secret from', normIp(req.ip));
+            return res.sendStatus(403);
+        }
+        const ymid = String(q.ymid || '').slice(0, 64);
+        const eventType = String(q.event_type || '').slice(0, 20);
+        const rewardType = String(q.reward_event_type || '').slice(0, 20);
+        const zoneId = String(q.zone_id || '').slice(0, 20);
+        const subZoneId = String(q.sub_zone_id || '').slice(0, 20);
+        const requestVar = String(q.request_var || '').slice(0, 120);
+        const telegramId = String(q.telegram_id || '').replace(/[^0-9]/g, '').slice(0, 20);
+        const price = String(q.estimated_price || '').slice(0, 20);
+        const dedupeKey = [ymid, eventType, rewardType].join('|');
+
+        let verdict = 'IGNORED', reason = '', sessionOk = false;
+        if (!ymid) reason = 'empty ymid (ad ka session id nahi aaya)';
+        else if (requestVar === 'auto') reason = 'In-App Interstitial (kabhi reward nahi)';
+        else if (eventType !== 'impression') reason = 'event_type=' + eventType + ' (sirf impression par reward)';
+        else if (rewardType !== 'valued') reason = 'reward_event_type=' + rewardType + ' (sirf valued par reward)';
+        else if (zoneId !== MONETAG_ZONE_ID) { verdict = 'REJECTED'; reason = 'zone_id mismatch: ' + zoneId; }
+        else if (!telegramId) reason = 'telegram_id empty (Telegram user verify nahi ho saka)';
+        else {
+            const sess = await AdSession.findOne({ txId: ymid }, { userId: 1, status: 1 }).lean();
+            if (!sess) reason = 'koi matching ad session nahi (ymid)';
+            else if (String(sess.userId) !== telegramId) { verdict = 'REJECTED'; reason = 'telegram_id session owner se match nahi karta'; }
+            else { verdict = 'ACCEPTED'; sessionOk = true; reason = 'valued impression confirmed'; }
+        }
+        if (sessionOk) verdict = 'ACCEPTED';
+
+        try {
+            await MonetagPostback.create({ dedupeKey, ymid, eventType, rewardEventType: rewardType, zoneId, subZoneId, requestVar, telegramId, estimatedPrice: price, verdict: verdict === 'IGNORED' && reason === '' ? 'IGNORED' : verdict, reason, ip: normIp(req.ip), ua: String(req.headers['user-agent'] || '').slice(0, 200), at: Date.now() });
+        } catch (e) {
+            if (e && e.code === 11000) return res.sendStatus(200);   // duplicate / retry: dobara process nahi
+            throw e;
+        }
+        if (verdict === 'ACCEPTED') {
+            await AdSession.updateOne({ txId: ymid, userId: telegramId }, { $set: { monetagOk: true, monetagAt: Date.now(), monetagPrice: Number(price) || 0 } });
+        }
+        if (verdict === 'REJECTED') console.log('Monetag postback REJECTED:', reason, 'ymid', ymid, 'tg', telegramId);
+        res.sendStatus(200);
+    } catch (e) {
+        console.log('Monetag postback error:', e.message);
+        res.sendStatus(500);
+    }
+});
 
 // Unknown /api path: HTML ki jagah JSON 404
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
