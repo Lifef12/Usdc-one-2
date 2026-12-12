@@ -2532,15 +2532,34 @@ app.get('/admin/ads-list', checkAdmin, wrap(async (req, res) => {
         AdSession.aggregate([{ $match: { status: 'OPEN', startedAt: { $gt: now - AD_TOKEN_TTL_MS } } }, { $group: { _id: '$userId', n: { $sum: 1 } } }]),
         User.aggregate([{ $group: { _id: null, t: { $sum: '$adsWatched' }, n: { $sum: 1 } } }])
     ]);
+    // Block / Unblock button (block = isBanned: app + bot /start dono band)
+    const btn = (id, banned) => banned
+        ? '<button class="b g" data-uid="' + esc(id) + '" data-do="unblock">Unblock</button>'
+        : '<button class="b r" data-uid="' + esc(id) + '" data-do="block">Block</button>';
     const todayMap = new Map(todayRows.map(r => [r._id, r.n]));
     const openSet = new Set(openRows.map(r => r._id));
     const total = totalRow[0] ? totalRow[0].t : 0;
     const users2 = totalRow[0] ? totalRow[0].n : 0;
+    // Pichle 10 minute me jo users ad claim kar rahe hain
+    const tenAgo = now - 10 * 60 * 1000;
+    const activeRows = await AdSession.aggregate([
+        { $match: { status: 'CLAIMED', claimedAt: { $gt: tenAgo } } },
+        { $group: { _id: '$userId', n: { $sum: 1 }, last: { $max: '$claimedAt' } } },
+        { $sort: { n: -1 } }, { $limit: 200 }
+    ]);
+    const actUsers = activeRows.length ? await User.find({ id: { $in: activeRows.map(r => r._id) } }, { id: 1, username: 1, isBanned: 1 }).lean() : [];
+    const nameOf = new Map(actUsers.map(x => [x.id, x.username]));
+    const bannedOf = new Map(actUsers.map(x => [x.id, !!x.isBanned]));
+    const actHtml = activeRows.length
+        ? '<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Last 10 min ads</th><th>Last claim</th><th>Action</th></tr>' +
+          activeRows.map((r, i) => '<tr><td>' + (i + 1) + '</td><td><b>' + esc(nameOf.get(r._id) || 'User') + '</b></td><td><code>' + esc(r._id) + '</code></td><td><b>' + r.n + '</b></td><td>' + new Date(r.last).toISOString().slice(11, 19) + ' UTC</td><td>' + btn(r._id, bannedOf.get(r._id)) + '</td></tr>').join('') +
+          '</table>'
+        : '<p style="color:#7e8ba3;font-size:12px">Pichle 10 minute me koi active user nahi.</p>';
     const rows = users.map((u, i) => {
         const st = u.isBanned ? '🚫 Banned' : (u.secStatus === 'SECURITY_BLOCKED' ? '🛡 Blocked' : (u.secStatus === 'RESTRICTED' ? '⚠️ Restricted' : '✅ OK'));
         return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(u.username || 'User') + '</b></td><td><code>' + esc(u.id) + '</code></td>' +
             '<td><b>' + (Number(u.adsWatched) || 0) + '</b></td><td>' + (todayMap.get(u.id) || 0) + '</td><td>' + (openSet.has(u.id) ? '▶️ Yes' : '-') + '</td>' +
-            '<td>' + fmtD((Number(u.adsWatched) || 0) * AD_REWARD) + ' ' + COIN + '</td><td>' + st + '</td></tr>';
+            '<td>' + fmtD((Number(u.adsWatched) || 0) * AD_REWARD) + ' ' + COIN + '</td><td>' + st + '</td><td>' + btn(u.id, u.isBanned) + '</td></tr>';
     }).join('');
     res.send(`<!DOCTYPE html><html><head><title>Ads List</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#60a5fa;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
@@ -2555,9 +2574,30 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="st"><small>Abhi ads dekh rahe</small><div>${openRows.length}</div></div>
 <div class="st"><small>Aaj ke ads</small><div>${todayRows.reduce((t, r) => t + r.n, 0)}</div></div>
 </div>
+<div class="card"><h3>🟢 Active users (pichle 10 minute)</h3>${actHtml}</div>
 <div class="card"><h3>Top 300 users (total ads ke hisaab se)</h3>
-<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Abhi</th><th>Reward</th><th>Status</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
-</body></html>`);
+<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Abhi</th><th>Reward</th><th>Status</th><th>Action</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
+<script>
+document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-uid]'); if (!b) return;
+    const act = b.dataset.do;
+    if (act === 'block' && !confirm('Is user ko bot se bilkul block karna hai?')) return;
+    const r = await fetch('/admin/ads-list/block', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({userId: b.dataset.uid, action: act})});
+    const d = await r.json(); alert(d.message || 'Done'); location.reload();
+});
+</script></body></html>`);
+}));
+
+// Block / Unblock (bot start se bhi band). Block = isBanned=true: app 403 + /start par 'Access Denied'
+app.post('/admin/ads-list/block', checkAdmin, wrap(async (req, res) => {
+    const userId = String(req.body.userId || '').replace(/[^0-9]/g, '').slice(0, 20);
+    const block = req.body.action === 'block';
+    if (!userId) return res.json({ ok: false, message: 'User ID galat hai' });
+    const u = await User.findOneAndUpdate({ id: userId }, { $set: { isBanned: block } }, { new: true });
+    if (!u) return res.json({ ok: false, message: 'User not found' });
+    await secLog(userId, block ? 'ADMIN_BLOCK' : 'ADMIN_UNBLOCK', { action: block ? 'ADMIN_BLOCK' : 'ADMIN_UNBLOCK', reason: 'by ' + String(ADMIN_USERNAME) });
+    sendMsg(userId, block ? '🚫 <b>Your account has been blocked by admin.</b>' : '✅ <b>Your account has been unblocked by admin.</b>');
+    res.json({ ok: true, message: block ? 'User blocked (app + bot start band)' : 'User unblocked' });
 }));
 
 // Unknown /api path: HTML ki jagah JSON 404
