@@ -2534,8 +2534,8 @@ app.get('/admin/ads-list', checkAdmin, wrap(async (req, res) => {
     ]);
     // Block / Unblock button (block = isBanned: app + bot /start dono band)
     const btn = (id, banned) => banned
-        ? '<button class="b g" data-uid="' + esc(id) + '" data-do="unblock">Unblock</button>'
-        : '<button class="b r" data-uid="' + esc(id) + '" data-do="block">Block</button>';
+        ? '<input type="checkbox" class="sel" value="' + esc(id) + '"> <button class="b g" data-uid="' + esc(id) + '" data-do="unblock">Unblock</button>'
+        : '<input type="checkbox" class="sel" value="' + esc(id) + '"> <button class="b r" data-uid="' + esc(id) + '" data-do="block">Block</button>';
     const todayMap = new Map(todayRows.map(r => [r._id, r.n]));
     const openSet = new Set(openRows.map(r => r._id));
     const total = totalRow[0] ? totalRow[0].t : 0;
@@ -2574,6 +2574,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="st"><small>Abhi ads dekh rahe</small><div>${openRows.length}</div></div>
 <div class="st"><small>Aaj ke ads</small><div>${todayRows.reduce((t, r) => t + r.n, 0)}</div></div>
 </div>
+<div class="card"><h3>☑️ Multiple select (Block / Unblock)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Neeche table me checkbox tick karo, ya sab select karo. Selected: <b id="selCnt">0</b></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="b" data-sel="all">Sab select</button><button class="b" data-sel="none">Clear</button><button class="b r" data-bulk="block">Selected ko Block</button><button class="b g" data-bulk="unblock">Selected ko Unblock</button></div></div>
 <div class="card"><h3>🟢 Active users (pichle 10 minute)</h3>${actHtml}</div>
 <div class="card"><h3>Top 300 users (total ads ke hisaab se)</h3>
 <table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Abhi</th><th>Reward</th><th>Status</th><th>Action</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
@@ -2583,6 +2584,26 @@ document.addEventListener('click', async e => {
     const act = b.dataset.do;
     if (act === 'block' && !confirm('Is user ko bot se bilkul block karna hai?')) return;
     const r = await fetch('/admin/ads-list/block', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({userId: b.dataset.uid, action: act})});
+    const d = await r.json(); alert(d.message || 'Done'); location.reload();
+});
+document.addEventListener('change', () => {
+    document.getElementById('selCnt').innerText = new Set([...document.querySelectorAll('.sel:checked')].map(x => x.value)).size;
+});
+document.addEventListener('click', async e => {
+    const sb = e.target.closest('[data-sel]');
+    if (sb) {
+        const on = sb.dataset.sel === 'all';
+        document.querySelectorAll('.sel').forEach(x => { x.checked = on; });
+        document.getElementById('selCnt').innerText = on ? new Set([...document.querySelectorAll('.sel')].map(x => x.value)).size : 0;
+        return;
+    }
+    const bb = e.target.closest('[data-bulk]');
+    if (!bb) return;
+    const ids = [...new Set([...document.querySelectorAll('.sel:checked')].map(x => x.value))];
+    if (!ids.length) return alert('Pehle users select karo');
+    const act = bb.dataset.bulk;
+    if (!confirm(ids.length + ' user(s) ko ' + act + ' karna hai?')) return;
+    const r = await fetch('/admin/ads-list/bulk', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({userIds: ids, action: act})});
     const d = await r.json(); alert(d.message || 'Done'); location.reload();
 });
 </script></body></html>`);
@@ -2598,6 +2619,22 @@ app.post('/admin/ads-list/block', checkAdmin, wrap(async (req, res) => {
     await secLog(userId, block ? 'ADMIN_BLOCK' : 'ADMIN_UNBLOCK', { action: block ? 'ADMIN_BLOCK' : 'ADMIN_UNBLOCK', reason: 'by ' + String(ADMIN_USERNAME) });
     sendMsg(userId, block ? '🚫 <b>Your account has been blocked by admin.</b>' : '✅ <b>Your account has been unblocked by admin.</b>');
     res.json({ ok: true, message: block ? 'User blocked (app + bot start band)' : 'User unblocked' });
+}));
+
+// Bulk Block / Unblock: ek saath kai users (max 500)
+app.post('/admin/ads-list/bulk', checkAdmin, wrap(async (req, res) => {
+    const block = req.body.action === 'block';
+    const ids = (Array.isArray(req.body.userIds) ? req.body.userIds : [])
+        .map(x => String(x).replace(/[^0-9]/g, '').slice(0, 20)).filter(Boolean);
+    const uniq = [...new Set(ids)].slice(0, 500);
+    if (!uniq.length) return res.json({ ok: false, message: 'Koi user select nahi' });
+    const r = await User.updateMany({ id: { $in: uniq } }, { $set: { isBanned: block } });
+    res.json({ ok: true, message: (block ? 'Blocked ' : 'Unblocked ') + r.modifiedCount + ' user(s). Message background me jayega.' });
+    for (const id of uniq) {
+        await secLog(id, block ? 'ADMIN_BLOCK' : 'ADMIN_UNBLOCK', { action: block ? 'ADMIN_BLOCK' : 'ADMIN_UNBLOCK', reason: 'bulk by ' + String(ADMIN_USERNAME) });
+        await sendMsg(id, block ? '🚫 <b>Your account has been blocked by admin.</b>' : '✅ <b>Your account has been unblocked by admin.</b>');
+        await sleep(60);
+    }
 }));
 
 // Unknown /api path: HTML ki jagah JSON 404
