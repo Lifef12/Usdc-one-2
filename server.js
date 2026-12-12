@@ -22,8 +22,9 @@ const W = {
     FOREIGN_TOKEN: 10,     // token belongs to another user (session manipulation = script)
     FAKE_REWARD: 10,       // frontend tried to send reward / balance values (tampering = script)
     MACHINE_TIMING: 10,    // claim latency is suspiciously constant (auto-clicker bot)
-    NO_UA: 5,              // no User-Agent header (scripts)
-    AUTOMATION_UA: 10      // headless browser / scripting library User-Agent
+    NO_UA: 10,             // no User-Agent header (scripts) - hard block
+    AUTOMATION_UA: 10,     // headless browser / scripting library User-Agent
+    FAST_AD_CYCLE: 5       // claim ke baad 2s se pehle agla ad open (human ke liye mushkil)
 };
 const AUTO_RE = /headless|phantomjs|puppeteer|playwright|selenium|webdriver|python-requests|python-urllib|aiohttp|httpx|curl\/|wget|axios|node-fetch|undici|okhttp\/|go-http-client|java\/|libwww|scrapy|postman|insomnia/i;
 const isAutomationUA = ua => AUTO_RE.test(String(ua || ''));
@@ -113,6 +114,10 @@ const AD_REWARD = 100000 * U;          // 100,000 BabyDoge per ad (change here)
 const AD_COOLDOWN_MS = 0;             // claim ke baad koi wait nahi: next ad foran open hota hai
 const AD_MIN_WATCH_MS = 15 * 1000;    // Open ke baad itna time guzarna lazmi (ad ka poora time = 15s)
 const AD_TOKEN_TTL_MS = 10 * 60 * 1000;
+const AD_MAX_PER_HOUR = 30;          // ek ghante me max verified ad claims
+const AD_MAX_PER_DAY = 300;         // ek din me max verified ad claims
+const AD_NEXT_MIN_MS = 2000;        // claim ke baad agla ad 2s se pehle open = script signal
+const WD_NEW_REF_REQUIRED = 1;      // pehle withdraw ke baad har naye withdraw par itne naye verified referrals zaroori
 const MIN_REFS = 4;                  // withdraw ke liye kam az kam itne VERIFIED referrals zaroori
 const MIN_ADS = 4;                   // withdraw ke liye kam az kam itne Watch-Ads (claimed) zaroori
 
@@ -137,7 +142,7 @@ const CHANNEL_PAYOUTS = { id: '@cryptotech16', name: 'Official Payouts Channel',
 const VERIFY_CHANNELS = [CHANNEL_UPDATES, CHANNEL_PAYOUTS];
 
 // Telegram tasks (auto verify) - membership server check karta hai.
-// IMPORTANT: Bot ko in dono channels me ADMIN banana zaroori hai (@paymentchanneluta aur @freeappsairdrops),
+// IMPORTANT: Bot ko in channels me ADMIN banana zaroori hai (@paymentssb aur @VIP_EARNING_TG),
 // warna membership check fail hoga aur task claim nahi hoga.
 const TG_TASKS = {
     tg2: { id: '@paymentchanneluta', name: 'Payment Channel', url: 'https://t.me/paymentchanneluta' },
@@ -220,6 +225,7 @@ const UserSchema = new mongoose.Schema({
     secScoreAt: { type: Number, default: 0 },
     secRestrictCount: { type: Number, default: 0 },
     secReview: { type: Boolean, default: false },      // admin review ke liye flag (sirf bot/script par)
+    wdRefBase: { type: Number, default: null },        // last withdraw par verified referrals ki ginti (naya withdraw = naya referral)
     createdAt: { type: Number, default: Date.now }
 });
 // NOTE: wallet unique index hata diya (multiple wallets allowed).
@@ -477,9 +483,6 @@ const secReply = (action) => action === 'BLOCKED'
     ? { code: 'SECURITY_BLOCKED', error: 'Your account is blocked for security reasons (bot / script activity detected). Please contact support for review.' }
     : { code: 'SECURITY_RESTRICTED', error: 'Ad rewards are temporarily restricted while we review unusual activity. Please try again later.' };
 
-// Rate limit hit ab koi signal nahi (normal user bhi tez click kar sakta hai). Request sirf reject hoti hai, flag nahi.
-function secSpam(userId, where, req) { /* no-op: rate limit != bot */ }
-
 // User-Agent check (headless/scripting library). returns null | 'BLOCKED' | 'RESTRICTED' | 'LOG'
 async function secUaCheck(u, req) {
     const s = AF.uaSignal(req.headers['user-agent']);
@@ -638,6 +641,12 @@ async function auth(req, res, next) {
             }
         }
 
+        // Bot / script User-Agent: pehli request par hi auto block (Telegram WebView ki UA ko nahi chhedta)
+        const uaSig = AF.uaSignal(req.headers['user-agent']);
+        if (uaSig) {
+            await secRecord(id, uaSig.type, uaSig.weight, { ip: normIp(req.ip), reason: uaSig.reason });
+            return res.status(403).json({ ok: false, code: 'SECURITY_BLOCKED', error: 'Request blocked (automation detected).' });
+        }
         req.user = user;
         next();
     } catch (e) {
@@ -1025,14 +1034,25 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
     }
 
     const out = await withLock('adst:' + u.id, async () => {
-        // Pichla ad abhi chal raha ho (15s se kam) to naya ad nahi khulega (sirf message, koi flag nahi)
-        const open = await AdSession.findOne({ userId: u.id, status: 'OPEN', startedAt: { $gt: now - AD_MIN_WATCH_MS } }).lean();
+        // Ek waqt me sirf ek ad: pichla ad claim ya expire hone tak naya ad nahi khulega
+        const open = await AdSession.findOne({ userId: u.id, status: 'OPEN' }).lean();
         if (open) {
-            const left = Math.ceil((AD_MIN_WATCH_MS - (now - open.startedAt)) / 1000);
-            return { error: `Please finish the current ad first. ${left}s remaining.` };
+            if (now - open.startedAt < AD_TOKEN_TTL_MS) {
+                const left = Math.max(0, Math.ceil((AD_MIN_WATCH_MS - (now - open.startedAt)) / 1000));
+                return { error: left > 0 ? `Please finish the current ad first. ${left}s remaining.` : 'Please tap Claim on your current ad first.' };
+            }
+            await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
         }
-        // Purane (adhoore / abandoned) sessions expire kar do
-        await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+        // Limits: ghanta / din
+        const hourN = await AdSession.countDocuments({ userId: u.id, status: 'CLAIMED', claimedAt: { $gt: now - 3600e3 } });
+        if (hourN >= AD_MAX_PER_HOUR) return { error: 'Ad limit reached for this hour. Please try again later.' };
+        const dayN = await AdSession.countDocuments({ userId: u.id, status: 'CLAIMED', claimedAt: { $gt: now - 86400e3 } });
+        if (dayN >= AD_MAX_PER_DAY) return { error: 'Daily ad limit reached. Please come back tomorrow.' };
+        // Claim ke turant baad agla ad = script pattern
+        if (u.adLastClaim && now - Number(u.adLastClaim) < AD_NEXT_MIN_MS) {
+            const fa = await secRecord(u.id, 'FAST_AD_CYCLE', AF.W.FAST_AD_CYCLE, { ip: normIp(req.ip), reason: 'next ad opened ' + (now - Number(u.adLastClaim)) + 'ms after claim' });
+            if (fa === 'BLOCKED' || fa === 'RESTRICTED') return { sec: fa };
+        }
         const token = crypto.randomBytes(16).toString('hex');
         const txId = 'tx_' + crypto.randomBytes(8).toString('hex');
         await AdSession.create({ token, txId, userId: u.id, status: 'OPEN', startedAt: Date.now(), reward: AD_REWARD, ip: normIp(req.ip), ua: String(req.headers['user-agent'] || '').slice(0, 200) });
@@ -1065,7 +1085,8 @@ async function adClaimDiagnose(u, tok, now, req) {
     if (watched < AD_MIN_WATCH_MS) {
         const left = Math.ceil((AD_MIN_WATCH_MS - watched) / 1000);
         const act = await secRecord(u.id, 'EARLY_CLAIM', AF.W.EARLY_CLAIM, { sessionId: sid, txId: f.txId, ip, reason: `claimed after ${Math.round(watched)}ms (<${AD_MIN_WATCH_MS}ms)` });
-        return { msg: `Please watch the full ad. ${left}s remaining.`, act };
+        await AdSession.updateOne({ _id: f._id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+        return { msg: 'Ad closed too early. No reward. Please watch the full ad again.', act };
     }
     await AdSession.updateOne({ _id: f._id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
     return { msg: expired, act: 'LOG' };
@@ -1294,6 +1315,14 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
+    // Naya withdraw = naye referral zaroori (pichle withdraw ke baad)
+    const prevWd = (Array.isArray(u.withdrawals) ? u.withdrawals : []).some(w => w && String(w.status).toUpperCase() !== 'DECLINED');
+    if (prevWd) {
+        const base = Number.isFinite(u.wdRefBase) ? u.wdRefBase : refCount;
+        if (refCount < base + WD_NEW_REF_REQUIRED) {
+            return res.json({ ok: false, error: `Naya withdraw karne ke liye pichle withdraw ke baad ${WD_NEW_REF_REQUIRED} naya verified referral zaroori hai. Abhi naya referral: ${Math.max(0, refCount - base)}.` });
+        }
+    }
     // WALLET LOCK HATA DIYA: user har withdraw par koi bhi BEP-20 wallet use kar sakta hai.
     // Last used wallet sirf admin ki info ke liye save hota hai (koi restriction nahi).
     try { await User.updateOne({ id: u.id }, { $set: { wallet: address.toLowerCase() } }); } catch (e) { /* ignore */ }
@@ -1325,6 +1354,7 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
         return res.json({ ok: false, error: 'Insufficient balance!' });
     }
 
+    await User.updateOne({ id: u.id }, { $set: { wdRefBase: refCount } }).catch(() => {});
     const view = await userView(upd);
 
     // Request hamesha admin ke paas jati hai. Payment tab hoti hai jab admin Approve dabaye.
@@ -2246,6 +2276,7 @@ app.post('/api/contest/me', auth, wrap(async (req, res) => {
 // NOTE: Contest page ka "WATCH ADS" button ab frontend me Ads tab par redirect karta hai.
 // Ye purane contest ad endpoints safe hain aur kaam karte rehte hain (backward compatible).
 app.post('/api/contest/ad/start', auth, wrap(async (req, res) => {
+    return res.json({ ok: false, error: 'Please use the Ads tab to earn contest points.' });
     const u = req.user;
     if (!rl('ctstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
@@ -2266,6 +2297,7 @@ app.post('/api/contest/ad/start', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/contest/ad/claim', auth, wrap(async (req, res) => {
+    return res.json({ ok: false, error: 'Please use the Ads tab to earn contest points.' });
     const u = req.user;
     const sg = secGate(u, 'ads');
     if (sg) return res.status(403).json({ ok: false, ...sg });
@@ -2474,7 +2506,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="st"><small>Prize Pool</small><div>${CT_POOL_BD.toLocaleString('en-US')}</div></div></div>
 ${st.lastError ? `<p style="color:#ef4444;font-size:12px;margin-bottom:10px">Last error: ${esc(st.lastError)}</p>` : ''}
 <div class="card"><h3>💰 Reset Leaderboard &amp; Pay Winners</h3>
-<p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Top 10 qualified users (${CT_QUALIFY_DAYS} days x ${CT_MIN_ADS_PER_DAY}+ ads) ko fixed BabyDoge reward AUTOMATIC milega. Phir contest archive hoga aur naya leaderboard shuru. Total payout abhi: <b>${fmtD(totalPay)} ${COIN}</b>. Users ka purana balance kabhi kam nahi hota.</p>
+<p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Top 10 qualified users (${CT_QUALIFY_DAYS} days x ${CT_MIN_ADS_PER_DAY}+ ads) ko fixed BabyDoge reward AUTOMATIC milega (banned / blocked users skip). Phir contest archive hoga aur naya leaderboard shuru. Total payout abhi: <b>${fmtD(totalPay)} ${COIN}</b>. Users ka purana balance kabhi kam nahi hota.</p>
 <button class="b" id="payBtn" ${canPay ? '' : 'disabled'}>${canPay ? btnLabel : '⏳ Payout running...'}</button></div>
 <div class="card"><h3>${winners.length ? '🏅 Locked Winners (payment status)' : '🏅 Winner Preview (abhi ki position)'}</h3>${prevHtml}</div>
 <div class="card"><h3>📊 Live Leaderboard (Top 20, sab participants)</h3>${lbHtml}</div>
