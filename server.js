@@ -1259,6 +1259,20 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
         return res.json({ ok: false, error: `You need at least ${MIN_REFS} verified referrals to withdraw. You have ${refCount}.` });
     }
 
+    // LIVE CHECK: referrals abhi bhi channels me hon (join -> verify -> leave farming rokne ke liye).
+    // Naye se purane referrals check hote hain jab tak MIN_REFS pure na ho jayein (max 40 check). Telegram error par block nahi.
+    {
+        const kids = await User.find({ referredBy: u.id, isVerified: true }, { id: 1 }).sort({ createdAt: -1 }).limit(40).lean();
+        let live = 0;
+        for (const k of kids) {
+            const c = await checkVerifyChannels(k.id);
+            if (c.error || c.ok) live++;
+            else { await User.updateOne({ id: k.id }, { isVerified: false }); guardAt.delete(k.id); }
+            if (live >= MIN_REFS) break;
+        }
+        if (live < MIN_REFS) return res.json({ ok: false, error: `You need at least ${MIN_REFS} referrals who are still in our channels. You have ${live}.` });
+    }
+
     // Kam az kam MIN_ADS Watch-Ads (claimed) zaroori
     const adsDone = Number(u.adsWatched) || 0;
     if (adsDone < MIN_ADS) {
@@ -1335,6 +1349,76 @@ async function markPaid(pr, txHash) {
         ] }
     ).then(r => { if (!r.ok) console.log('Payment channel post failed:', r.description || ''); });
 }
+
+// ---------- CHANNEL SWEEP: verified users jo channel chhod chuke hain unhe unverify karo ----------
+// Farming pattern: fake account join -> verify -> referral bonus -> channel leave. DB me isVerified=true reh jata hai
+// (kyunke user dobara app nahi kholta). Ye sweep sab verified users ko live check karta hai.
+const sweepState = { running: false, total: 0, done: 0, left: 0, leftBy: {}, errors: 0, startedAt: 0, finishedAt: 0 };
+async function sweepChannels() {
+    if (sweepState.running) return false;
+    Object.assign(sweepState, { running: true, total: 0, done: 0, left: 0, leftBy: {}, errors: 0, startedAt: Date.now(), finishedAt: 0 });
+    try {
+        const ids = (await User.find({ isVerified: true }, { id: 1 }).lean()).map(u => u.id);
+        sweepState.total = ids.length;
+        for (const id of ids) {
+            const res = await Promise.all(VERIFY_CHANNELS.map(ch => isMember(ch.id, id)));
+            if (res.some(x => x === null)) sweepState.errors++;
+            else if (res.some(x => x === false)) {
+                await User.updateOne({ id }, { isVerified: false });
+                guardAt.delete(id);
+                sweepState.left++;
+                VERIFY_CHANNELS.forEach((ch, i) => { if (res[i] === false) sweepState.leftBy[ch.name] = (sweepState.leftBy[ch.name] || 0) + 1; });
+            }
+            sweepState.done++;
+            await sleep(80);   // ~12 check/sec: Telegram limit ke andar
+        }
+    } catch (e) { console.log('sweep error:', e.message); }
+    sweepState.running = false; sweepState.finishedAt = Date.now();
+    console.log(`🧹 Channel sweep done: ${sweepState.left} left out of ${sweepState.total} (errors ${sweepState.errors})`);
+    return true;
+}
+const sweepText = () => sweepState.startedAt
+    ? (sweepState.running ? `⏳ Running: ${sweepState.done}/${sweepState.total}` : `✅ Last run ${new Date(sweepState.finishedAt).toLocaleString()}`) +
+      ` | Channel chhodne wale: <b>${sweepState.left}</b> ${Object.keys(sweepState.leftBy).map(k => '(' + esc(k) + ': ' + sweepState.leftBy[k] + ')').join(' ')} | Telegram errors: ${sweepState.errors}`
+    : 'Abhi tak chalaya nahi.';
+setTimeout(() => { sweepChannels(); setInterval(sweepChannels, 12 * 3600 * 1000); }, 10 * 60 * 1000);   // start ke 10 min baad, phir har 12 ghante
+
+let approveAllRunning = false;
+
+// ---------- WITHDRAW RISK (admin ke liye: fake referral / ad farming ke nishan) ----------
+async function withdrawRisk(uid, address) {
+    const now = Date.now();
+    const u = await User.findOne({ id: String(uid) }, { createdAt: 1, adsWatched: 1 }).lean();
+    const kids = await User.find({ referredBy: String(uid), isVerified: true }, { id: 1, createdAt: 1, adsWatched: 1 }).limit(2000).lean();
+    const ids = kids.map(k => k.id);
+    const devs = await Device.find({ userId: { $in: ids.concat([String(uid)]) } }, { userId: 1, ip: 1 }).lean();
+    const ipOf = new Map();
+    for (const d of devs) { if (!d.ip) continue; if (!ipOf.has(d.userId)) ipOf.set(d.userId, new Set()); ipOf.get(d.userId).add(d.ip); }
+    const myIps = ipOf.get(String(uid)) || new Set();
+    let sameIpOwner = 0; const ipCount = new Map();
+    for (const k of kids) {
+        const ips = ipOf.get(k.id) || new Set();
+        if ([...ips].some(ip => myIps.has(ip))) sameIpOwner++;
+        for (const ip of ips) ipCount.set(ip, (ipCount.get(ip) || 0) + 1);
+    }
+    const sharedIpMax = ipCount.size ? Math.max(...ipCount.values()) : 0;
+    const inactive = kids.filter(k => !(Number(k.adsWatched) > 0)).length;
+    const ts = kids.map(k => Number(k.createdAt) || 0).filter(Boolean).sort((a, b) => a - b);
+    const burst = ts.length >= 4 && (ts[ts.length - 1] - ts[0]) < 60 * 60 * 1000;      // sab referrals 1 ghante ke andar
+    const ads24h = await AdSession.countDocuments({ userId: String(uid), status: 'CLAIMED', claimedAt: { $gt: now - 24 * 3600 * 1000 } });
+    const walletUsers = address ? await User.countDocuments({ wallet: String(address).toLowerCase(), id: { $ne: String(uid) } }) : 0;
+    const ageH = u && u.createdAt ? Math.round((now - u.createdAt) / 3600000) : null;
+    const flags = []; let score = 0;
+    if (sameIpOwner >= 2) { flags.push(`${sameIpOwner} refs same IP as user`); score += 3; }
+    if (sharedIpMax >= 3) { flags.push(`${sharedIpMax} refs on one IP`); score += 3; }
+    if (kids.length >= 4 && inactive / kids.length >= 0.6) { flags.push(`${inactive}/${kids.length} refs never watched an ad`); score += 2; }
+    if (burst) { flags.push('all refs joined within 1h'); score += 3; }
+    if (walletUsers >= 1) { flags.push(`wallet also used by ${walletUsers} other account(s)`); score += 3; }
+    if (ads24h >= 1000) { flags.push(`${ads24h} ads in 24h`); score += 2; }
+    if (ageH !== null && ageH < 24) { flags.push(`account only ${ageH}h old`); score += 2; }
+    return { level: score >= 3 ? 'HIGH' : (score >= 1 ? 'MED' : 'LOW'), score, flags, kids: kids.length, ads24h, ageH };
+}
+const riskCell = r => `${r.level === 'HIGH' ? '🔴' : r.level === 'MED' ? '🟡' : '🟢'} <small>${esc((r.flags || []).join(', ') || 'clean')}${r.ads24h ? ' | ads24h: ' + r.ads24h : ''}</small>`;
 
 async function resolveWithdraw(reqId, approve) {
     const pr = await PendingRequest.findOneAndDelete({ reqId: String(reqId) });
@@ -1595,12 +1679,17 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
     const q = String(req.query.search || '').trim().slice(0, 64);
     const found = q ? await User.findOne({ $or: [{ id: q }, { username: q.startsWith('@') ? q : '@' + q }] }) : null;
 
+    // Har pending request ka RISK analysis (fake referral / farming pakadne ke liye)
+    const pRisk = await Promise.all(pending.map(r => withdrawRisk(r.userId, r.address).catch(e => ({ level: 'LOW', flags: ['risk check error'], kids: 0 }))));
+    const riskHigh = pRisk.filter(x => x.level === 'HIGH').length, riskMed = pRisk.filter(x => x.level === 'MED').length;
+
     // Har pending request ke user ke referrals + total withdrawn
     const pStats = await Promise.all(pending.map(r =>
         userStats(r.userId).catch(() => ({ refs: 0, ads: 0, totalWithdrawn: 0, paidCount: 0 }))
     ));
 
     const reqRows = pending.map((r, i) => `<tr><td>${esc(r.userId)}</td><td><b>${fmtD(r.amount)} ${COIN}</b></td><td>${pStats[i].refs}</td><td>${pStats[i].ads}</td><td>${fmtD(pStats[i].totalWithdrawn)} (${pStats[i].paidCount})</td><td><code>${esc(r.address)}</code></td>
+<td>${riskCell(pRisk[i])}</td>
 <td><button class="b g" data-act="req" data-do="approve" data-id="${esc(r.reqId)}">Approve</button> <button class="b r" data-act="req" data-do="reject" data-id="${esc(r.reqId)}">Reject</button></td></tr>`).join('');
 
     let userBox = '';
@@ -1661,7 +1750,8 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <tr><td><b>TOTAL</b></td><td></td><td><b>${fmtD(rwAll)} ${COIN}</b></td></tr>
 </table>
 <p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
-<div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Action</th></tr>${reqRows}</table>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
+<div class="card"><h3>🧹 Channel Sweep</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:8px">Jo verified users ne channel chhod diya (join -> verify -> leave) unhe unverify karta hai. Phir unke referrals withdraw me count nahi hote. Auto har 12 ghante chalta hai.</p><p style="font-size:12px;margin-bottom:10px">${sweepText()}</p><button class="b g" style="width:100%" data-act="sweep">Re-check all verified users now</button></div>
+<div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<p style="font-size:12px;margin-bottom:8px">🔴 High risk: <b>${riskHigh}</b> &nbsp; 🟡 Medium: <b>${riskMed}</b> &nbsp; 🟢 Low: <b>${pending.length - riskHigh - riskMed}</b></p><button class="b g" style="width:100%;margin-bottom:8px" data-act="apprall">✅ Approve ALL pending (${pending.length})</button><button class="b g" style="width:100%;margin-bottom:8px;background:#0e9f6e" data-act="apprsafe">✅ Approve all EXCEPT 🔴 High-risk</button>${riskHigh ? `<button class="b r" style="width:100%;margin-bottom:10px" data-act="rejhigh">Reject all 🔴 High-risk requests (balance refund)</button>` : ''}<table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Risk</th><th>Action</th></tr>${reqRows}</table>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
 <div class="card"><h3>🛠 Referral Repair</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Missed referrals (user verified but referrer got no bonus) ko ek click me theek karo.</p><button class="b g" style="width:100%" data-act="rep">Repair All Referrals</button></div>
 <div class="card"><h3>📢 Broadcast</h3><input id="bcimg" placeholder="🖼 Image link (optional) - direct link jaise https://i.ibb.co/xxxx/pic.jpg" style="width:100%;margin-bottom:10px"><textarea id="bc" rows="3" placeholder="Message / description to all users..."></textarea><button class="b" style="margin-top:10px;width:100%" data-act="bc">Send Broadcast</button></div>
@@ -1675,6 +1765,10 @@ else if(a==='sec'){d=await post('/admin/security/action',{userId:b.dataset.uid,a
 else if(a==='dev'){if(!confirm('Reset device lock for this user?'))return;d=await post('/admin/resetdevice',{userId:b.dataset.uid})}
 else if(a==='wal'){if(!confirm('Unlink wallet for this user?'))return;d=await post('/admin/resetwallet',{userId:b.dataset.uid})}
 else if(a==='rep'){if(!confirm('Repair all missed referrals?'))return;d=await post('/admin/repairrefs',{})}
+else if(a==='sweep'){if(!confirm('Sab verified users ko channel ke liye live check karna hai? (kuch minute lagte hain)'))return;d=await post('/admin/sweep',{})}
+else if(a==='apprall'){if(!confirm('PENDING SAB requests Approve (PAID) ho jayengi. Pehle payment bhej chuke ho? Continue?'))return;d=await post('/admin/approveall',{skipHigh:false})}
+else if(a==='apprsafe'){if(!confirm('High-risk ko chhor kar baqi sab Approve (PAID). Pehle payment bhej chuke ho? Continue?'))return;d=await post('/admin/approveall',{skipHigh:true})}
+else if(a==='rejhigh'){if(!confirm('Reject ALL high-risk requests? (balance wapas user ko mil jayega)'))return;d=await post('/admin/rejecthigh',{})}
 else if(a==='cref'){d=await post('/admin/creditref',{userId:b.dataset.uid})}
 else if(a==='allowdev'){if(!confirm('Allow this user (skip fingerprint/IP matching)?'))return;d=await post('/admin/allowdevice',{userId:b.dataset.uid})}
 else if(a==='msg'){const message=document.getElementById('smsg').value;if(!message)return;d=await post('/admin/msg',{userId:b.dataset.uid,message})}
@@ -1766,6 +1860,45 @@ app.post('/admin/msg', checkAdmin, wrap(async (req, res) => {
     if (!u) return res.json({ ok: false, message: 'User not found' });
     await sendMsg(u.id, `📩 Message from Admin:\n\n${String(req.body.message).slice(0, 3000)}`, undefined, false);
     res.json({ ok: true, message: 'Message sent!' });
+}));
+
+app.post('/admin/sweep', checkAdmin, wrap(async (req, res) => {
+    if (sweepState.running) return res.json({ ok: false, message: `Sweep already running: ${sweepState.done}/${sweepState.total}` });
+    sweepChannels();
+    res.json({ ok: true, message: 'Sweep shuru ho gaya. Kuch minute baad dashboard refresh karke result dekho.' });
+}));
+
+app.post('/admin/approveall', checkAdmin, wrap(async (req, res) => {
+    if (approveAllRunning) return res.json({ ok: false, message: 'Approve-all pehle se chal raha hai.' });
+    const skipHigh = !!req.body.skipHigh;
+    const pend = await PendingRequest.find({}).sort({ _id: 1 }).lean();
+    if (!pend.length) return res.json({ ok: true, message: 'No pending requests.' });
+    approveAllRunning = true;
+    res.json({ ok: true, message: `${pend.length} request(s) approve ho rahi hain (background me, channel posts ke liye har 3.5s ka gap). ~${Math.ceil(pend.length * 3.5 / 60)} minute lagenge.` });
+    let ok = 0, skipped = 0;
+    try {
+        for (const r of pend) {
+            if (skipHigh) {
+                const k = await withdrawRisk(r.userId, r.address).catch(() => null);
+                if (k && k.level === 'HIGH') { skipped++; continue; }
+            }
+            const x = await resolveWithdraw(r.reqId, true).catch(e => ({ ok: false, message: e.message }));
+            if (x.ok) ok++;
+            await sleep(3500);
+        }
+    } catch (e) { console.log('approveall error:', e.message); }
+    approveAllRunning = false;
+    console.log(`✅ Approve-all done: ${ok} approved, ${skipped} skipped (high risk)`);
+}));
+
+app.post('/admin/rejecthigh', checkAdmin, wrap(async (req, res) => {
+    const pend = await PendingRequest.find({}).lean();
+    let n = 0;
+    for (const r of pend) {
+        const k = await withdrawRisk(r.userId, r.address).catch(() => null);
+        if (k && k.level === 'HIGH') { const x = await resolveWithdraw(r.reqId, false); if (x.ok) n++; }
+    }
+    res.json({ ok: true, message: `Rejected ${n} high-risk request(s). Balance refunded.` });
 }));
 
 app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
