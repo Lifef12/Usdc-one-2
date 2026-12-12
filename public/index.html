@@ -1216,7 +1216,13 @@ async function startApp() {
     if (!DEVICE.id) DEVICE.id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(16).slice(2));
     if (dev.conflict) { showBlocked(); return; }
 
-    const r = await api('/api/me', null, 5);
+    // Network / server wake-up par foran error nahi: kuch dafa khud dobara try (Render restart / slow network)
+    let r = await api('/api/me', null, 5);
+    for (let i = 1; i < 5 && !r.ok && !r.code && !r.banned && /Network error|waking|starting|busy/i.test(r.error || ''); i++) {
+        const lp = document.querySelector('#ax-loader p'); if (lp) lp.textContent = 'Connecting... (' + (i + 1) + '/5)';
+        await sleep(3500);
+        r = await api('/api/me', null, 5);
+    }
 
     if (r.code === 'MULTI_ACCOUNT') { showBlocked(); return; }
     if (r.banned) { showLock('Account banned', 'Your account is banned.', 'BANNED'); return; }
