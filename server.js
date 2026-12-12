@@ -1769,7 +1769,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 input,textarea{background:#05080f;border:1px solid #2a3a55;color:#fff;padding:10px;border-radius:8px;width:100%;font-size:14px}.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.row input{flex:1;min-width:120px}
 .b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:9px 14px;border-radius:8px;cursor:pointer}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}
 table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}.box{background:#05080f;padding:12px;border-radius:8px;border:1px solid #1d2a40;margin-top:10px;font-size:13px;line-height:1.8}</style></head><body>
-<div class="top"><h1>👑 BabyDoge TapFi Admin</h1><span><a class="lo" style="background:#f59e0b;color:#031410;margin-right:6px" href="/admin/security">🛡 Security${secBlocked || secReviewN ? ' (' + secBlocked + '/' + secReviewN + ')' : ''}</a><a class="lo" style="background:#19f5a5;color:#031410;margin-right:6px" href="/admin/contest">🏆 Weekly Contest</a><a class="lo" href="/admin/logout">Logout</a></span></div>
+<div class="top"><h1>👑 BabyDoge TapFi Admin</h1><span><a class="lo" style="background:#60a5fa;color:#031410;margin-right:6px" href="/admin/ads-list">🎬 Ads List</a><a class="lo" style="background:#f59e0b;color:#031410;margin-right:6px" href="/admin/security">🛡 Security${secBlocked || secReviewN ? ' (' + secBlocked + '/' + secReviewN + ')' : ''}</a><a class="lo" style="background:#19f5a5;color:#031410;margin-right:6px" href="/admin/contest">🏆 Weekly Contest</a><a class="lo" href="/admin/logout">Logout</a></span></div>
 <p style="font-size:12px;margin-bottom:6px">${TOTP_ON ? '🔒 2FA: <b>ON</b>' : '⚠️ 2FA: <b style="color:#f59e0b">OFF</b> - <a href="/admin/2fa-setup" style="color:#19f5a5">Enable now</a>'}</p>
 <p style="font-size:12px;color:#7e8ba3;margin-bottom:6px;word-break:break-all">${payInfo}</p>
 <p style="font-size:12px;color:#7e8ba3;margin-bottom:12px;word-break:break-all">Webhook: <code>${esc(wh.url || 'NOT SET')}</code> | Pending: ${esc(wh.pending_update_count || 0)}${wh.last_error_message ? ' | <span style="color:#ef4444">Last error: ' + esc(wh.last_error_message) + '</span>' : ''} | Server: ${esc(PUBLIC_URL || 'PUBLIC_URL not set')}</p>
@@ -2519,6 +2519,45 @@ this.disabled=true;this.innerText='Processing...';
 try{const r=await fetch('/admin/contest/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();alert(d.message||'Done')}catch(e){alert('Network error. Check the page again before retrying.')}
 location.reload()});
 </script></body></html>`);
+}));
+
+// ---------- ADMIN: ADS LIST (kis user ne kitne ads dekhe: username + ID) ----------
+app.get('/admin/ads-list', checkAdmin, wrap(async (req, res) => {
+    const now = Date.now();
+    const dayStart = Date.parse(utcDay());
+    const [users, todayRows, openRows, totalRow] = await Promise.all([
+        User.find({ adsWatched: { $gt: 0 } }, { id: 1, username: 1, adsWatched: 1, isBanned: 1, secStatus: 1 })
+            .sort({ adsWatched: -1 }).limit(300).lean(),
+        AdSession.aggregate([{ $match: { status: 'CLAIMED', claimedAt: { $gte: dayStart } } }, { $group: { _id: '$userId', n: { $sum: 1 } } }]),
+        AdSession.aggregate([{ $match: { status: 'OPEN', startedAt: { $gt: now - AD_TOKEN_TTL_MS } } }, { $group: { _id: '$userId', n: { $sum: 1 } } }]),
+        User.aggregate([{ $group: { _id: null, t: { $sum: '$adsWatched' }, n: { $sum: 1 } } }])
+    ]);
+    const todayMap = new Map(todayRows.map(r => [r._id, r.n]));
+    const openSet = new Set(openRows.map(r => r._id));
+    const total = totalRow[0] ? totalRow[0].t : 0;
+    const users2 = totalRow[0] ? totalRow[0].n : 0;
+    const rows = users.map((u, i) => {
+        const st = u.isBanned ? '🚫 Banned' : (u.secStatus === 'SECURITY_BLOCKED' ? '🛡 Blocked' : (u.secStatus === 'RESTRICTED' ? '⚠️ Restricted' : '✅ OK'));
+        return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(u.username || 'User') + '</b></td><td><code>' + esc(u.id) + '</code></td>' +
+            '<td><b>' + (Number(u.adsWatched) || 0) + '</b></td><td>' + (todayMap.get(u.id) || 0) + '</td><td>' + (openSet.has(u.id) ? '▶️ Yes' : '-') + '</td>' +
+            '<td>' + fmtD((Number(u.adsWatched) || 0) * AD_REWARD) + ' ' + COIN + '</td><td>' + st + '</td></tr>';
+    }).join('');
+    res.send(`<!DOCTYPE html><html><head><title>Ads List</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#60a5fa;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.lo{background:#1d2a40;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
+.st{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:14px}.st small{color:#7e8ba3;font-size:11px;text-transform:uppercase}.st div{font-size:19px;font-weight:bold;color:#60a5fa;margin-top:6px}
+.card{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:16px;margin-bottom:16px;overflow-x:auto}.card h3{color:#60a5fa;margin:0 0 10px;font-size:15px}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}code{color:#19f5a5}</style></head><body>
+<div class="top"><h1>🎬 Ads List</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
+<div class="grid">
+<div class="st"><small>Total ads (sab users)</small><div>${Number(total).toLocaleString('en-US')}</div></div>
+<div class="st"><small>Ads dekhne wale users</small><div>${users2}</div></div>
+<div class="st"><small>Abhi ads dekh rahe</small><div>${openRows.length}</div></div>
+<div class="st"><small>Aaj ke ads</small><div>${todayRows.reduce((t, r) => t + r.n, 0)}</div></div>
+</div>
+<div class="card"><h3>Top 300 users (total ads ke hisaab se)</h3>
+<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Abhi</th><th>Reward</th><th>Status</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
+</body></html>`);
 }));
 
 // Unknown /api path: HTML ki jagah JSON 404
