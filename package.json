@@ -1,6 +1,6 @@
 {
   "name": "babydoge-tapfi",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "description": "BabyDoge TapFi - Telegram tap to earn bot",
   "main": "server.js",
@@ -9,9 +9,8 @@
   },
   "license": "ISC",
   "dependencies": {
-    "ethers": "^6.13.4",
-    "express": "^4.18.2",
-    "mongoose": "^7.5.0"
+    "express": "^4.21.2",
+    "mongoose": "^7.8.0"
   },
   "engines": {
     "node": ">=18.0.0"
