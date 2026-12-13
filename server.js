@@ -1057,10 +1057,7 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
             await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
         }
         // Limits: ghanta / din
-        const hourN = await AdSession.countDocuments({ userId: u.id, status: 'CLAIMED', claimedAt: { $gt: now - 3600e3 } });
-        if (hourN >= AD_MAX_PER_HOUR) return { error: 'Ad limit reached for this hour. Please try again later.' };
-        const dayN = await AdSession.countDocuments({ userId: u.id, status: 'CLAIMED', claimedAt: { $gt: now - 86400e3 } });
-        if (dayN >= AD_MAX_PER_DAY) return { error: 'Daily ad limit reached. Please come back tomorrow.' };
+        // Ads unlimited: ghante / din ki koi limit nahi
         // Claim ke turant baad agla ad = script pattern
         if (u.adLastClaim && now - Number(u.adLastClaim) < AD_NEXT_MIN_MS) {
             const fa = await secRecord(u.id, 'FAST_AD_CYCLE', AF.W.FAST_AD_CYCLE, { ip: normIp(req.ip), reason: 'next ad opened ' + (now - Number(u.adLastClaim)) + 'ms after claim' });
@@ -1281,7 +1278,8 @@ async function notifyAdminRequest(reqId, user, amt, address) {
     try { st = '\n' + statsLine(await userStats(user.id)); } catch (e) { console.log('userStats error:', e.message); }
     await sendMsg(ADMIN_ID,
         `📤 <b>New Withdraw Request</b>\n\n` +
-        `👤 User ID: <code>${esc(user.id)}</code>\n` +
+        `👤 User: <b>${esc(user.username || 'User')}</b>\n` +
+        `🆔 User ID: <code>${esc(user.id)}</code>\n` +
         `💰 Amount: <b>${fmtD(amt)} ${COIN}</b> (BEP-20)\n` +
         `🏦 Address: <code>${esc(address)}</code>` + st,
         adminButtons(reqId)
@@ -1747,7 +1745,9 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
         userStats(r.userId).catch(() => ({ refs: 0, ads: 0, totalWithdrawn: 0, paidCount: 0 }))
     ));
 
-    const reqRows = pending.map((r, i) => `<tr><td>${esc(r.userId)}</td><td><b>${fmtD(r.amount)} ${COIN}</b></td><td>${pStats[i].refs}</td><td>${pStats[i].ads}</td><td>${fmtD(pStats[i].totalWithdrawn)} (${pStats[i].paidCount})</td><td><code>${esc(r.address)}</code></td>
+    const pNames = await User.find({ id: { $in: pending.map(r => r.userId) } }, { id: 1, username: 1 }).lean();
+    const nameOf = new Map(pNames.map(x => [x.id, x.username]));
+    const reqRows = pending.map((r, i) => `<tr><td><b>${esc(nameOf.get(r.userId) || 'User')}</b><br><code>${esc(r.userId)}</code></td><td><b>${fmtD(r.amount)} ${COIN}</b></td><td>${pStats[i].refs}</td><td>${pStats[i].ads}</td><td>${fmtD(pStats[i].totalWithdrawn)} (${pStats[i].paidCount})</td><td><code>${esc(r.address)}</code></td>
 <td>${riskCell(pRisk[i])}</td>
 <td><button class="b g" data-act="req" data-do="approve" data-id="${esc(r.reqId)}">Approve</button> <button class="b r" data-act="req" data-do="reject" data-id="${esc(r.reqId)}">Reject</button> <button class="b r" data-act="blk" data-uid="${esc(r.userId)}">Block</button></td></tr>`).join('');
 
