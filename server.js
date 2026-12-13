@@ -748,6 +748,8 @@ function publicUser(u, pending) {
 async function userView(u) {
     const p = await PendingClaim.findOne({ userId: u.id });
     const view = publicUser(u, p);
+    const oa = await AdSession.findOne({ userId: u.id, status: 'OPEN', startedAt: { $gt: Date.now() - AD_TOKEN_TTL_MS } }, { token: 1, startedAt: 1 }).lean();
+    view.openAd = oa ? { token: oa.token, startedAt: oa.startedAt, minWatch: AD_MIN_WATCH_MS, ready: Date.now() - oa.startedAt >= AD_MIN_WATCH_MS } : null;
     const paid = new Map(cleanReferrals(u.referrals).map(r => [r.id, r]));
     const team = await User.find({ referredBy: u.id, isVerified: true }, { id: 1, createdAt: 1 })
         .sort({ createdAt: -1 }).limit(500).lean();
@@ -1044,9 +1046,13 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
         // Ek waqt me sirf ek ad: pichla ad claim ya expire hone tak naya ad nahi khulega
         const open = await AdSession.findOne({ userId: u.id, status: 'OPEN' }).lean();
         if (open) {
-            if (now - open.startedAt < AD_TOKEN_TTL_MS) {
-                const left = Math.max(0, Math.ceil((AD_MIN_WATCH_MS - (now - open.startedAt)) / 1000));
-                return { error: left > 0 ? `Please finish the current ad first. ${left}s remaining.` : 'Please tap Claim on your current ad first.' };
+            const age = now - open.startedAt;
+            if (age < AD_MIN_WATCH_MS) {
+                // 15s se pehle wapas aaya: purana ad khatam, ab dobara Open karna hoga (koi error nahi)
+                await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+            } else if (age < AD_TOKEN_TTL_MS) {
+                // 15s poore ho chuke: pehle Claim karna zaroori, agla ad nahi khulega
+                return { error: 'Please tap Claim on your current ad first.' };
             }
             await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
         }
