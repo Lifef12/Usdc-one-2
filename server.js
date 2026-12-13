@@ -1749,7 +1749,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 
     const reqRows = pending.map((r, i) => `<tr><td>${esc(r.userId)}</td><td><b>${fmtD(r.amount)} ${COIN}</b></td><td>${pStats[i].refs}</td><td>${pStats[i].ads}</td><td>${fmtD(pStats[i].totalWithdrawn)} (${pStats[i].paidCount})</td><td><code>${esc(r.address)}</code></td>
 <td>${riskCell(pRisk[i])}</td>
-<td><button class="b g" data-act="req" data-do="approve" data-id="${esc(r.reqId)}">Approve</button> <button class="b r" data-act="req" data-do="reject" data-id="${esc(r.reqId)}">Reject</button></td></tr>`).join('');
+<td><button class="b g" data-act="req" data-do="approve" data-id="${esc(r.reqId)}">Approve</button> <button class="b r" data-act="req" data-do="reject" data-id="${esc(r.reqId)}">Reject</button> <button class="b r" data-act="blk" data-uid="${esc(r.userId)}">Block</button></td></tr>`).join('');
 
     let userBox = '';
     if (found) {
@@ -1821,6 +1821,7 @@ if(a==='req')d=await post('/admin/action',{reqId:b.dataset.id,action:b.dataset.d
 else if(a==='bal'){const amount=document.getElementById('amt').value;if(!amount)return alert('Enter amount');d=await post('/admin/balance',{userId:b.dataset.uid,amount,action:b.dataset.do})}
 else if(a==='ban')d=await post('/admin/ban',{userId:b.dataset.uid,action:b.dataset.do});
 else if(a==='sec'){d=await post('/admin/security/action',{userId:b.dataset.uid,action:b.dataset.do})}
+else if(a==='blk'){if(!confirm('Is user ko bot se bilkul block karna hai? (app + bot start band)'))return;d=await post('/admin/ads-list/block',{userId:b.dataset.uid,action:'block'})}
 else if(a==='dev'){if(!confirm('Reset device lock for this user?'))return;d=await post('/admin/resetdevice',{userId:b.dataset.uid})}
 else if(a==='wal'){if(!confirm('Unlink wallet for this user?'))return;d=await post('/admin/resetwallet',{userId:b.dataset.uid})}
 else if(a==='rep'){if(!confirm('Repair all missed referrals?'))return;d=await post('/admin/repairrefs',{})}
