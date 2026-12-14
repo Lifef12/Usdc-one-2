@@ -1411,7 +1411,7 @@ async function markPaid(pr, txHash) {
         `\n🚀 Earn free ${COIN} with @${BOT_USERNAME}`,
         { inline_keyboard: [
             [{ text: '🐶 Join $Baby Doge', url: `https://t.me/${BOT_USERNAME}` }],
-            [{ text: '🎁 Earn More', url: 'https://t.me/BabyDogeGlobalTg_Bot' }]
+            [{ text: '🎁 Earn More', url: 'https://t.me/GoldCoinsAirdropTg_Bot' }]
         ] }
     ).then(r => { if (!r.ok) console.log('Payment channel post failed:', r.description || ''); });
 }
