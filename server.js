@@ -887,10 +887,19 @@ async function backgroundVerifyCheck(userId, hasReferrer) {
 }
 
 app.post('/api/me', auth, wrap(async (req, res) => {
-    const u = req.user;
-    if (u.isVerified && Date.now() - (meCheckAt.get(u.id) || 0) > 5 * 60 * 1000) {
+    let u = req.user;
+    const since = Date.now() - (meCheckAt.get(u.id) || 0);
+    if (u.isVerified && since > 5 * 60 * 1000) {
         meCheckAt.set(u.id, Date.now());
         backgroundVerifyCheck(u.id, !!u.referredBy);   // await nahi: fire and forget
+    } else if (!u.isVerified && wasVerified(u) && since > 30 * 1000) {
+        // AUTO RE-VERIFY: pehle verify tha aur dobara channels join kar liye
+        meCheckAt.set(u.id, Date.now());
+        const r = await checkVerifyChannels(u.id);
+        if (r.ok) {
+            u = (await User.findOneAndUpdate({ id: u.id }, { isVerified: true }, { new: true })) || u;
+            guardAt.delete(u.id);
+        }
     }
     let data;
     try {
@@ -1410,17 +1419,29 @@ async function markPaid(pr, txHash) {
 // ---------- CHANNEL SWEEP: verified users jo channel chhod chuke hain unhe unverify karo ----------
 // Farming pattern: fake account join -> verify -> referral bonus -> channel leave. DB me isVerified=true reh jata hai
 // (kyunke user dobara app nahi kholta). Ye sweep sab verified users ko live check karta hai.
-const sweepState = { running: false, total: 0, done: 0, left: 0, leftBy: {}, errors: 0, startedAt: 0, finishedAt: 0 };
+const sweepState = { running: false, total: 0, done: 0, left: 0, back: 0, leftBy: {}, errors: 0, startedAt: 0, finishedAt: 0 };
+// pehle verify ho chuka user (join bonus ya referral credit mil chuka)
+const wasVerified = u => !!(u.joinBonus || u.refCredited);
 async function sweepChannels() {
     if (sweepState.running) return false;
-    Object.assign(sweepState, { running: true, total: 0, done: 0, left: 0, leftBy: {}, errors: 0, startedAt: Date.now(), finishedAt: 0 });
+    Object.assign(sweepState, { running: true, total: 0, done: 0, left: 0, back: 0, leftBy: {}, errors: 0, startedAt: Date.now(), finishedAt: 0 });
     try {
-        const ids = (await User.find({ isVerified: true }, { id: 1 }).lean()).map(u => u.id);
-        sweepState.total = ids.length;
-        for (const id of ids) {
+        // verified users + wo jo pehle verify the (dobara join kiya ho to wapas verified)
+        const users = await User.find(
+            { isBanned: { $ne: true }, $or: [{ isVerified: true }, { joinBonus: true }, { refCredited: true }] },
+            { id: 1, isVerified: 1 }
+        ).lean();
+        sweepState.total = users.length;
+        for (const { id, isVerified } of users) {
             const res = await Promise.all(VERIFY_CHANNELS.map(ch => isMember(ch.id, id)));
             if (res.some(x => x === null)) sweepState.errors++;
-            else if (res.some(x => x === false)) {
+            else if (res.every(x => x === true)) {
+                if (!isVerified) {
+                    await User.updateOne({ id }, { isVerified: true });
+                    guardAt.delete(id);
+                    sweepState.back++;
+                }
+            } else if (isVerified) {
                 await User.updateOne({ id }, { isVerified: false });
                 guardAt.delete(id);
                 sweepState.left++;
@@ -1431,12 +1452,12 @@ async function sweepChannels() {
         }
     } catch (e) { console.log('sweep error:', e.message); }
     sweepState.running = false; sweepState.finishedAt = Date.now();
-    console.log(`🧹 Channel sweep done: ${sweepState.left} left out of ${sweepState.total} (errors ${sweepState.errors})`);
+    console.log(`🧹 Channel sweep done: ${sweepState.left} left, ${sweepState.back} back, out of ${sweepState.total} (errors ${sweepState.errors})`);
     return true;
 }
 const sweepText = () => sweepState.startedAt
     ? (sweepState.running ? `⏳ Running: ${sweepState.done}/${sweepState.total}` : `✅ Last run ${new Date(sweepState.finishedAt).toLocaleString()}`) +
-      ` | Channel chhodne wale: <b>${sweepState.left}</b> ${Object.keys(sweepState.leftBy).map(k => '(' + esc(k) + ': ' + sweepState.leftBy[k] + ')').join(' ')} | Telegram errors: ${sweepState.errors}`
+      ` | Channel chhodne wale: <b>${sweepState.left}</b> ${Object.keys(sweepState.leftBy).map(k => '(' + esc(k) + ': ' + sweepState.leftBy[k] + ')').join(' ')} | Wapas aaye: <b>${sweepState.back}</b> | Telegram errors: ${sweepState.errors}`
     : 'Abhi tak chalaya nahi.';
 setTimeout(() => { sweepChannels(); setInterval(sweepChannels, 12 * 3600 * 1000); }, 10 * 60 * 1000);   // start ke 10 min baad, phir har 12 ghante
 
