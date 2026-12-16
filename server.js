@@ -151,6 +151,8 @@ const PAYMENT_CHANNEL = '@cryptotech16';
 
 const YT_TASKS = ['yt1', 'yt2'];
 
+// Welcome image: direct image link (i.ibb.co/...jpg). ibb.co PAGE link (ibb.co/xxxx) Telegram accept nahi karta.
+// Render Environment me WELCOME_IMG set karo to ye default override ho jayega.
 const WELCOME_IMG = process.env.WELCOME_IMG !== undefined
     ? process.env.WELCOME_IMG
     : 'https://i.ibb.co/m51Xb8Bt/maxresdefault.jpg';
@@ -1301,6 +1303,44 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     notifyAdminRequest(reqId, u, amt, address).catch(e => console.log('notifyAdminRequest error:', e.message));
 }));
 
+// ---------- PAYMENT PROOF POST (payment channel) ----------
+// Optional: PAYMENT_PROOF_IMG = direct image link (i.ibb.co/...jpg). Set na ho to sirf text post hoga.
+const PROOF_IMG = process.env.PAYMENT_PROOF_IMG || '';
+const maskUserId = id => { id = String(id); return id.length > 5 ? id.slice(0, 2) + '•••••' + id.slice(-3) : id; };
+const PROOF_BUTTONS = { inline_keyboard: [
+    [{ text: '🐶 Join $Baby Doge', url: `https://t.me/${BOT_USERNAME}` }],
+    [{ text: '🎁 Earn More', url: 'https://t.me/GoldCoinsAirdropTg_Bot' }]
+] };
+
+function paymentProofText({ uname, userId, amount, address, txHash }) {
+    return `💎 <b>New Withdrawal Paid</b> 💰\n\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `🎉 <b>Withdrawal Successfully Processed!</b>\n\n` +
+        `Congratulations <b>${esc(uname)}</b>! Your withdrawal has been successfully processed.\n\n` +
+        `📊 <b>TRANSACTION DETAILS</b>\n\n` +
+        `👤 User ID: <b>${esc(maskUserId(userId))}</b>\n` +
+        `💰 Currency: <b>$${COIN}</b>\n` +
+        `💵 Amount: <b>${fmtD(amount)} $${COIN}</b>\n` +
+        `✅ Status: <b>Completed</b>\n\n` +
+        `━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `🏦 <b>WALLET INFORMATION</b>\n\n` +
+        `Receiver: <code>${esc(address)}</code>\n` +
+        (txHash ? `🧾 Tx: <a href="https://bscscan.com/tx/${esc(txHash)}">View on BscScan</a>\n` : '') +
+        `\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `🚀 <b>Keep Completing Tasks &amp; Growing Your Rewards!</b>\n\n` +
+        `💎 EARN MORE • WITHDRAW MORE`;
+}
+
+async function sendPaymentProof(data) {
+    const text = paymentProofText(data);
+    if (PROOF_IMG) {
+        const r = await tg('sendPhoto', { chat_id: PAYMENT_CHANNEL, photo: PROOF_IMG, caption: text.slice(0, 1024), parse_mode: 'HTML', reply_markup: PROOF_BUTTONS });
+        if (r.ok) return r;
+        console.log('Payment proof photo failed, sending text:', r.description || '');
+    }
+    return tg('sendMessage', { chat_id: PAYMENT_CHANNEL, text, parse_mode: 'HTML', reply_markup: PROOF_BUTTONS, disable_web_page_preview: true });
+}
+
 // ---------- WITHDRAW RESOLVE ----------
 async function markPaid(pr, txHash) {
     const set = { 'withdrawals.$[w].status': 'PAID' };
@@ -1314,19 +1354,8 @@ async function markPaid(pr, txHash) {
         (txHash ? `\n🔗 <a href="https://bscscan.com/tx/${esc(txHash)}">View transaction</a>` : ''));
 
     const uname = paidUser && paidUser.username ? paidUser.username : 'User';
-    sendMsg(PAYMENT_CHANNEL,
-        `✅ <b>New Payment Sent!</b>\n\n` +
-        `👤 User: <b>${esc(uname)}</b>\n` +
-        `🆔 ID: <code>${esc(pr.userId)}</code>\n` +
-        `💰 Amount: <b>${fmtD(pr.amount)} ${COIN}</b> (BEP-20)\n` +
-        `🏦 Address: <code>${esc(pr.address)}</code>\n` +
-        (txHash ? `🧾 BSC Hash: <code>${esc(txHash)}</code>\n🔗 <a href="https://bscscan.com/tx/${esc(txHash)}">View on BscScan</a>\n` : '') +
-        `\n🚀 Earn free ${COIN} with @${BOT_USERNAME}`,
-        { inline_keyboard: [
-            [{ text: '🐶 Join $Baby Doge', url: `https://t.me/${BOT_USERNAME}` }],
-            [{ text: '🎁 Earn More', url: 'https://t.me/GoldCoinsAirdropTg_Bot' }]
-        ] }
-    ).then(r => { if (!r.ok) console.log('Payment channel post failed:', r.description || ''); });
+    sendPaymentProof({ uname, userId: pr.userId, amount: pr.amount, address: pr.address, txHash })
+        .then(r => { if (!r.ok) console.log('Payment channel post failed:', r.description || ''); });
 }
 
 // ---------- CHANNEL SWEEP (sirf MANUAL: admin button se) ----------
