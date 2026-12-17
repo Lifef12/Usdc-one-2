@@ -815,6 +815,18 @@ async function mockApi(path, body) {
     return bad('Unknown API ' + path);
 }
 
+// Server ka jawab agar "channels join nahi" hain to channel join screen dikhao
+// (sirf toast nahi, taake user seedha channel join karke aage badh sake)
+const JOIN_MSG_RE = /must join|join all channels|join the channel|verify channels|not joined|not a member/i;
+function handleJoinGate(data) {
+    if (!data) return;
+    const txt = String(data.error || '');
+    if (data.code === 'NOT_JOINED' || (data.missing && data.missing.length) || JOIN_MSG_RE.test(txt)) {
+        if (S) S.isVerified = false;
+        showVerify();
+    }
+}
+
 async function api(path, body, retries = 0) {
     if (PREVIEW) return mockApi(path, body);
     if (BLOCKED) return { ok: false, error: 'Access blocked: multiple accounts on this device.' };
@@ -840,6 +852,7 @@ async function api(path, body, retries = 0) {
             }
             if ((r.status === 500 || r.status === 503) && attempt < retries) { await sleep(1500); continue; }
             if (!r.ok && !data.error) data.error = 'Server error (' + r.status + ')';
+            handleJoinGate(data);
             return data;
         } catch (e) {
             if (attempt < retries) { await sleep(1500); continue; }
@@ -905,7 +918,12 @@ function showToast(m) {
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => t.classList.remove('show'), 3000);
 }
-function showVerify() { document.getElementById('verification-screen').style.display = 'flex'; }
+function showVerify() {
+    const v = document.getElementById('verification-screen');
+    v.style.display = 'flex';
+    const loader = document.getElementById('ax-loader');
+    if (loader) loader.style.display = 'none';
+}
 function hideVerify() { document.getElementById('verification-screen').style.display = 'none'; }
 
 function openLink(url) {
@@ -1229,11 +1247,11 @@ async function startApp() {
 
     const splash = $id('splash-screen');
     // Server error par verification screen NAHI dikhani, sirf Try again
-    if (!r.ok) { showRetry(r.error || 'Server error'); return; }
+    if (!r.ok && !r.data) { showRetry(r.error || 'Server error'); return; }
     const loader = $id('ax-loader');
     if (loader) loader.style.display = 'none';
 
-    if (!seen && !r.data.isVerified) {
+    if (!seen && !(r.data && r.data.isVerified)) {
         splash.style.display = 'block';
         const x = await axRunIntro(Promise.resolve(r));
         if (x.blocked) { showBlocked(); return; }
@@ -1243,8 +1261,8 @@ async function startApp() {
         splash.remove();
     }
 
-    setState(r.data);
-    if (r.data.isVerified) {
+    if (r.data) setState(r.data);
+    if (r.data && r.data.isVerified) {
         hideVerify();
         switchTab('home');
         axMarkSeen();
