@@ -847,7 +847,7 @@ app.post('/api/me', auth, wrap(async (req, res) => {
     if (u.isVerified && since > 5 * 60 * 1000) {
         meCheckAt.set(u.id, Date.now());
         backgroundVerifyCheck(u.id, !!u.referredBy);
-    } else if (!u.isVerified && wasVerified(u) && since > 30 * 1000) {
+    } else if (!u.isVerified && wasVerified(u) && since > 5 * 1000) {
         // AUTO RE-VERIFY: pehle verify tha aur dobara channels join kar liye
         meCheckAt.set(u.id, Date.now());
         const r = await checkVerifyChannels(u.id);
@@ -958,6 +958,8 @@ app.post('/api/task', auth, wrap(async (req, res) => {
     const sg = secGate(u, 'reward');
     if (sg) return res.status(403).json({ ok: false, ...sg });
 
+    const tgGuard = await telegramGuard(u);
+    if (tgGuard) return res.json({ ok: false, error: tgGuard });
     const m = await isMember(task.id, u.id);
     if (m === null) return res.json({ ok: false, error: 'Could not verify right now, please try again shortly' });
     if (!m) return res.json({ ok: false, error: 'Please join the channel first!' });
@@ -1454,6 +1456,45 @@ async function resolveWithdraw(reqId, approve) {
     return { ok: true, pr };
 }
 
+// ---------- JOIN / VERIFY HELPERS ----------
+function joinKb() {
+    return { inline_keyboard: [
+        [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
+        [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }],
+        [{ text: '✅ Check / Verify', callback_data: 'check_verify' }]
+    ] };
+}
+function welcomeKb() {
+    return { inline_keyboard: [
+        [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
+        [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }]
+    ] };
+}
+async function sendJoinPrompt(chatId, extra) {
+    return sendMsg(chatId, JOIN_TEXT + (extra ? '\n\n' + esc(extra) : ''), joinKb());
+}
+// Live channel check. Channels join hain to verify + join bonus + referral credit.
+// Returns 'OK' | 'MISSING' | 'ERROR'
+async function verifyUserNow(userId) {
+    const id = String(userId);
+    const r = await checkVerifyChannels(id);
+    if (r.error) return 'ERROR';
+    if (!r.ok) {
+        await User.updateOne({ id }, { $set: { isVerified: false } });
+        guardAt.delete(id);
+        return 'MISSING';
+    }
+    await User.updateOne({ id }, { $set: { isVerified: true } });
+    guardAt.delete(id);
+    await User.findOneAndUpdate(
+        { id, joinBonus: { $ne: true } },
+        { $set: { joinBonus: true }, $inc: { balance: JOIN_BONUS } }
+    );
+    try { await creditReferral(id); }
+    catch (e) { console.log('creditReferral error (ignored):', e.message); }
+    return 'OK';
+}
+
 // ---------- TELEGRAM WEBHOOK ----------
 app.post('/api/webhook', async (req, res) => {
     if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) return res.sendStatus(403);
@@ -1502,7 +1543,9 @@ app.post('/api/webhook', async (req, res) => {
                     [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
                     [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }]
                 ];
-                await sendWelcome(chatId, { inline_keyboard: kb });
+                const vs = await verifyUserNow(chatId);
+                if (vs === 'OK') await sendWelcome(chatId, welcomeKb());
+                else await sendJoinPrompt(chatId, vs === 'ERROR' ? 'Channel check abhi nahi ho saka. Thori der baad "Check / Verify" dabao.' : null);
             } else if (text === '/admin' && chatId === ADMIN_ID) {
                 await sendMsg(chatId, '👑 <b>BabyDoge TapFi Admin</b>',
                     PUBLIC_URL ? { inline_keyboard: [[{ text: '🔐 Admin Login Panel', url: `${PUBLIC_URL}/admin/login` }]] } : undefined);
@@ -1512,6 +1555,17 @@ app.post('/api/webhook', async (req, res) => {
             const q = update.callback_query;
             const chatId = String(q.message.chat.id);
             const data = q.data || '';
+
+            if (data === 'check_verify') {
+                const uid = String(q.from.id);
+                const vs = await verifyUserNow(uid);
+                if (vs === 'OK') {
+                    await tg('answerCallbackQuery', { callback_query_id: q.id, text: '✅ Verified! Bot khul gaya.' });
+                    return sendWelcome(uid, welcomeKb());
+                }
+                const txt = vs === 'ERROR' ? 'Abhi check nahi ho saka, dobara try karo.' : 'Dono channels abhi join nahi hain. Pehle join karo.';
+                return tg('answerCallbackQuery', { callback_query_id: q.id, text: txt, show_alert: true });
+            }
 
             const m = data.match(/^(approve|reject)_(wd_[a-f0-9]+)$/);
             if (!m) return;
