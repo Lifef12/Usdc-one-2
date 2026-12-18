@@ -105,12 +105,12 @@ const fmtU = m => String(Number((Number(m) / U).toFixed(6)));
 const fmtD = m => (Number(m) / U).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 const TASK_REWARD = 5e6 * U;
-const REF_BONUS = 7e6 * U;
+const REF_BONUS = 8e6 * U;
 const JOIN_BONUS = 0.5e6 * U;
-const DAILY_BONUS = 1e6 * U;
+const DAILY_BONUS = 0.1e6 * U;
 const MIN_WITHDRAW = 60e6 * U;
 // ---------- WATCH ADS (Monetag rewarded) ----------
-const AD_REWARD = 100000 * U;
+const AD_REWARD = 200000 * U;
 const AD_COOLDOWN_MS = 0;
 const AD_MIN_WATCH_MS = 15 * 1000;
 const AD_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -127,7 +127,7 @@ const MIN_ADS = 4;
 // ---------- TAP SYSTEM ----------
 const TAP_TARGET = 30;
 const ROUNDS_PER_DAY = 10;
-const ROUND_REWARD = 0.1e6 * U;
+const ROUND_REWARD = 0.05e6 * U;
 const COOLDOWN = 0;
 const MAX_TPS = 14;
 const BOT_USERNAME = 'BabydogeTapfiTg_Bot';
