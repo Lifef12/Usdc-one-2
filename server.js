@@ -120,8 +120,8 @@ const MONETAG_REQUIRE_POSTBACK = String(process.env.MONETAG_REQUIRE_POSTBACK || 
 const AD_MAX_PER_HOUR = 30;
 const AD_MAX_PER_DAY = 300;
 const AD_NEXT_MIN_MS = 2000;
-const WD_NEW_REF_REQUIRED = 1;
-const MIN_REFS = 4;
+// Withdraw ke liye referral ki shart khatam (MIN_REFS = 0, har withdraw par new referral bhi nahi chahiye)
+const MIN_REFS = 0;
 const MIN_ADS = 4;
 
 // ---------- TAP SYSTEM ----------
@@ -823,6 +823,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
 app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v14-security-off' }));
 
+// Join prompt text (original file me define nahi tha, isliye /start par join message nahi jata tha)
+const JOIN_TEXT = '👋 <b>Welcome to BabyDoge TapFi!</b>\n\nTo start earning, please join both channels below, then tap <b>Check / Verify</b>.';
+
 // ---------- USER API ----------
 
 // FIX: background check ab kisi ko unverify NAHI karta (sirf referral credit). Verified count ghatna band.
@@ -1236,23 +1239,7 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.json({ ok: false, error: 'Invalid BEP-20 wallet address!' });
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW) return res.json({ ok: false, error: `Minimum withdrawal is ${fmtD(MIN_WITHDRAW)} ${COIN}!` });
 
-    const refCount = await User.countDocuments({ referredBy: u.id, isVerified: true });
-    if (refCount < MIN_REFS) {
-        return res.json({ ok: false, error: `You need at least ${MIN_REFS} verified referrals to withdraw. You have ${refCount}.` });
-    }
-
-    // LIVE CHECK: referrals abhi bhi channels me hon (join -> verify -> leave farming rokne ke liye).
-    {
-        const kids = await User.find({ referredBy: u.id, isVerified: true }, { id: 1 }).sort({ createdAt: -1 }).limit(40).lean();
-        let live = 0;
-        for (const k of kids) {
-            const c = await checkVerifyChannels(k.id);
-            if (c.error || c.ok) live++;
-            else { await User.updateOne({ id: k.id }, { isVerified: false }); guardAt.delete(k.id); }
-            if (live >= MIN_REFS) break;
-        }
-        if (live < MIN_REFS) return res.json({ ok: false, error: `You need at least ${MIN_REFS} referrals who are still in our channels. You have ${live}.` });
-    }
+    // NOTE: Referral ki shart (4 verified refs + har withdraw par 1 new ref) khatam kar di gayi hai.
 
     const adsDone = Number(u.adsWatched) || 0;
     if (adsDone < MIN_ADS) {
@@ -1262,13 +1249,6 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
 
-    const prevWd = (Array.isArray(u.withdrawals) ? u.withdrawals : []).some(w => w && String(w.status).toUpperCase() !== 'DECLINED');
-    if (prevWd) {
-        const base = Number.isFinite(u.wdRefBase) ? u.wdRefBase : refCount;
-        if (refCount < base + WD_NEW_REF_REQUIRED) {
-            return res.json({ ok: false, error: `You need ${WD_NEW_REF_REQUIRED} new verified referral since your last withdrawal to withdraw again. New referrals now: ${Math.max(0, refCount - base)}.` });
-        }
-    }
     try { await User.updateOne({ id: u.id }, { $set: { wallet: address.toLowerCase() } }); } catch (e) { /* ignore */ }
 
     const reqId = 'wd_' + crypto.randomBytes(6).toString('hex');
@@ -1298,7 +1278,6 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
         return res.json({ ok: false, error: 'Insufficient balance!' });
     }
 
-    await User.updateOne({ id: u.id }, { $set: { wdRefBase: refCount } }).catch(() => {});
     const view = await userView(upd);
 
     res.json({ ok: true, data: view });
