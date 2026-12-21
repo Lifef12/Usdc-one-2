@@ -1435,45 +1435,6 @@ async function resolveWithdraw(reqId, approve) {
     return { ok: true, pr };
 }
 
-// ---------- JOIN / VERIFY HELPERS ----------
-function joinKb() {
-    return { inline_keyboard: [
-        [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
-        [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }],
-        [{ text: '✅ Check / Verify', callback_data: 'check_verify' }]
-    ] };
-}
-function welcomeKb() {
-    return { inline_keyboard: [
-        [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
-        [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }]
-    ] };
-}
-async function sendJoinPrompt(chatId, extra) {
-    return sendMsg(chatId, JOIN_TEXT + (extra ? '\n\n' + esc(extra) : ''), joinKb());
-}
-// Live channel check. Channels join hain to verify + join bonus + referral credit.
-// Returns 'OK' | 'MISSING' | 'ERROR'
-async function verifyUserNow(userId) {
-    const id = String(userId);
-    const r = await checkVerifyChannels(id);
-    if (r.error) return 'ERROR';
-    if (!r.ok) {
-        await User.updateOne({ id }, { $set: { isVerified: false } });
-        guardAt.delete(id);
-        return 'MISSING';
-    }
-    await User.updateOne({ id }, { $set: { isVerified: true } });
-    guardAt.delete(id);
-    await User.findOneAndUpdate(
-        { id, joinBonus: { $ne: true } },
-        { $set: { joinBonus: true }, $inc: { balance: JOIN_BONUS } }
-    );
-    try { await creditReferral(id); }
-    catch (e) { console.log('creditReferral error (ignored):', e.message); }
-    return 'OK';
-}
-
 // ---------- TELEGRAM WEBHOOK ----------
 app.post('/api/webhook', async (req, res) => {
     if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) return res.sendStatus(403);
@@ -1899,45 +1860,6 @@ app.post('/admin/msg', checkAdmin, wrap(async (req, res) => {
     res.json({ ok: true, message: 'Message sent!' });
 }));
 
-app.post('/admin/sweep', checkAdmin, wrap(async (req, res) => {
-    if (sweepState.running) return res.json({ ok: false, message: `Sweep already running: ${sweepState.done}/${sweepState.total}` });
-    sweepChannels();
-    res.json({ ok: true, message: 'Sweep shuru ho gaya. Kuch minute baad dashboard refresh karke result dekho.' });
-}));
-
-app.post('/admin/approveall', checkAdmin, wrap(async (req, res) => {
-    if (approveAllRunning) return res.json({ ok: false, message: 'Approve-all pehle se chal raha hai.' });
-    const skipHigh = !!req.body.skipHigh;
-    const pend = await PendingRequest.find({}).sort({ _id: 1 }).lean();
-    if (!pend.length) return res.json({ ok: true, message: 'No pending requests.' });
-    approveAllRunning = true;
-    res.json({ ok: true, message: `${pend.length} request(s) approve ho rahi hain (background me, channel posts ke liye har 3.5s ka gap). ~${Math.ceil(pend.length * 3.5 / 60)} minute lagenge.` });
-    let ok = 0, skipped = 0;
-    try {
-        for (const r of pend) {
-            if (skipHigh) {
-                const k = await withdrawRisk(r.userId, r.address).catch(() => null);
-                if (k && k.level === 'HIGH') { skipped++; continue; }
-            }
-            const x = await resolveWithdraw(r.reqId, true).catch(e => ({ ok: false, message: e.message }));
-            if (x.ok) ok++;
-            await sleep(3500);
-        }
-    } catch (e) { console.log('approveall error:', e.message); }
-    approveAllRunning = false;
-    console.log(`✅ Approve-all done: ${ok} approved, ${skipped} skipped (high risk)`);
-}));
-
-app.post('/admin/rejecthigh', checkAdmin, wrap(async (req, res) => {
-    const pend = await PendingRequest.find({}).lean();
-    let n = 0;
-    for (const r of pend) {
-        const k = await withdrawRisk(r.userId, r.address).catch(() => null);
-        if (k && k.level === 'HIGH') { const x = await resolveWithdraw(r.reqId, false); if (x.ok) n++; }
-    }
-    res.json({ ok: true, message: `Rejected ${n} high-risk request(s). Balance refunded.` });
-}));
-
 app.post('/admin/broadcast', checkAdmin, wrap(async (req, res) => {
     const message = String(req.body.message || '').slice(0, 3500);
     const image = String(req.body.image || '').trim();
@@ -2019,7 +1941,6 @@ app.get('/admin/security', checkAdmin, wrap(async (req, res) => {
         User.countDocuments({ secStatus: 'RESTRICTED', secUntil: { $gt: now } })
     ]);
     const dt = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '-';
-    const cnt = t => (byType.find(x => x._id === t) || {}).n || 0;
     const flaggedHtml = flagged.length ? `<table><tr><th>User</th><th>Status</th><th>Reason</th><th>When</th><th>Score</th><th>Ads</th><th>Action</th></tr>${flagged.map(x => {
         const st = x.secStatus === 'RESTRICTED' && Number(x.secUntil) <= now ? 'OK' : (x.secStatus || 'OK');
         return `<tr><td><code>${esc(x.id)}</code><br>${esc(x.username)}${x.isBanned ? ' 🚫' : ''}</td><td><b>${esc(st)}</b>${x.secReview ? '<br>📌 review' : ''}${st === 'RESTRICTED' ? '<br>until ' + dt(x.secUntil) : ''}</td><td>${esc(x.secReason || '-')}</td><td>${dt(x.secAt)}</td><td>${(Number(x.secScore) || 0).toFixed(1)}</td><td>${Number(x.adsWatched) || 0}</td>
@@ -2033,7 +1954,7 @@ app.get('/admin/security', checkAdmin, wrap(async (req, res) => {
 .lo{background:#1d2a40;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
 .st{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:14px}.st small{color:#7e8ba3;font-size:11px;text-transform:uppercase}.st div{font-size:20px;font-weight:bold;color:#f59e0b;margin-top:6px}
 .card{background:#0c121d;border:1px solid #1d2a40;border-radius:12px;padding:16px;margin-bottom:16px;overflow-x:auto}.card h3{color:#f59e0b;margin:0 0 10px;font-size:15px}
-.b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:7px 10px;border-radius:8px;cursor:pointer;margin:2px 0}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}
+.b{background:#19f5a5;color:#031410;border:none;font-weight:bold;padding:7px 10px;border-radius:8px;cursor:pointer;margin:2px 0}.b.g{background:#22c55e;color:#fff}.b.r{background:#ef4444;color:#fff}.b.y{background:#f59e0b;color:#111}
 table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid #1d2a40;font-size:12px;word-break:break-all}th{color:#7e8ba3}code{color:#19f5a5}</style></head><body>
 <div class="top"><h1>🛡 Security (anti-fraud: ${SECURITY_ON ? 'ON' : 'OFF'})</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
 <div class="grid">
@@ -2454,40 +2375,36 @@ location.reload()});
 app.get('/admin/ads-list', checkAdmin, wrap(async (req, res) => {
     const now = Date.now();
     const dayStart = Date.parse(utcDay());
-    const [users, todayRows, openRows, totalRow] = await Promise.all([
+    const tenAgo = now - 10 * 60 * 1000;
+    const [users, todayRows, activeRows, totalRow] = await Promise.all([
         User.find({ adsWatched: { $gt: 0 } }, { id: 1, username: 1, adsWatched: 1, isBanned: 1, secStatus: 1 })
             .sort({ adsWatched: -1 }).limit(300).lean(),
         AdSession.aggregate([{ $match: { status: 'CLAIMED', claimedAt: { $gte: dayStart } } }, { $group: { _id: '$userId', n: { $sum: 1 } } }]),
-        AdSession.aggregate([{ $match: { status: 'OPEN', startedAt: { $gt: now - AD_TOKEN_TTL_MS } } }, { $group: { _id: '$userId', n: { $sum: 1 } } }]),
-        User.aggregate([{ $group: { _id: null, t: { $sum: '$adsWatched' }, n: { $sum: 1 } } }])
+        AdSession.aggregate([
+            { $match: { status: 'CLAIMED', claimedAt: { $gt: tenAgo } } },
+            { $group: { _id: '$userId', n: { $sum: 1 }, last: { $max: '$claimedAt' } } },
+            { $sort: { n: -1 } }, { $limit: 200 }
+        ]),
+        User.aggregate([{ $group: { _id: null, t: { $sum: '$adsWatched' } } }])
     ]);
-    const btn = (id, banned) => banned
-        ? '<input type="checkbox" class="sel" value="' + esc(id) + '"> <button class="b g" data-uid="' + esc(id) + '" data-do="unblock">Unblock</button>'
-        : '<input type="checkbox" class="sel" value="' + esc(id) + '"> <button class="b r" data-uid="' + esc(id) + '" data-do="block">Block</button>';
     const todayMap = new Map(todayRows.map(r => [r._id, r.n]));
-    const openSet = new Set(openRows.map(r => r._id));
-    const total = totalRow[0] ? totalRow[0].t : 0;
-    const users2 = totalRow[0] ? totalRow[0].n : 0;
-    const tenAgo = now - 10 * 60 * 1000;
-    const activeRows = await AdSession.aggregate([
-        { $match: { status: 'CLAIMED', claimedAt: { $gt: tenAgo } } },
-        { $group: { _id: '$userId', n: { $sum: 1 }, last: { $max: '$claimedAt' } } },
-        { $sort: { n: -1 } }, { $limit: 200 }
-    ]);
     const actUsers = activeRows.length ? await User.find({ id: { $in: activeRows.map(r => r._id) } }, { id: 1, username: 1, isBanned: 1 }).lean() : [];
     const nameOf = new Map(actUsers.map(x => [x.id, x.username]));
     const bannedOf = new Map(actUsers.map(x => [x.id, !!x.isBanned]));
-    const actHtml = activeRows.length
-        ? '<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Last 10 min ads</th><th>Last claim</th><th>Action</th></tr>' +
-          activeRows.map((r, i) => '<tr><td>' + (i + 1) + '</td><td><b>' + esc(nameOf.get(r._id) || 'User') + '</b></td><td><code>' + esc(r._id) + '</code></td><td><b>' + r.n + '</b></td><td>' + new Date(r.last).toISOString().slice(11, 19) + ' UTC</td><td>' + btn(r._id, bannedOf.get(r._id)) + '</td></tr>').join('') +
-          '</table>'
-        : '<p style="color:#7e8ba3;font-size:12px">Pichle 10 minute me koi active user nahi.</p>';
+    const btn = (id, banned) => banned
+        ? '<input type="checkbox" class="sel" value="' + esc(id) + '"> <button class="b g" data-uid="' + esc(id) + '" data-do="unblock">Unblock</button>'
+        : '<input type="checkbox" class="sel" value="' + esc(id) + '"> <button class="b r" data-uid="' + esc(id) + '" data-do="block">Block</button>';
     const rows = users.map((u, i) => {
         const st = u.isBanned ? '🚫 Banned' : (u.secStatus === 'SECURITY_BLOCKED' ? '🛡 Blocked' : (u.secStatus === 'RESTRICTED' ? '⚠️ Restricted' : '✅ OK'));
         return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(u.username || 'User') + '</b></td><td><code>' + esc(u.id) + '</code></td>' +
-            '<td><b>' + (Number(u.adsWatched) || 0) + '</b></td><td>' + (todayMap.get(u.id) || 0) + '</td><td>' + (openSet.has(u.id) ? '▶️ Yes' : '-') + '</td>' +
+            '<td><b>' + (Number(u.adsWatched) || 0) + '</b></td><td>' + (todayMap.get(u.id) || 0) + '</td>' +
             '<td>' + fmtD((Number(u.adsWatched) || 0) * AD_REWARD) + ' ' + COIN + '</td><td>' + st + '</td><td>' + btn(u.id, u.isBanned) + '</td></tr>';
     }).join('');
+    const activeHtml = activeRows.length
+        ? '<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Last 10 min ads</th><th>Last claim</th><th>Action</th></tr>' +
+          activeRows.map((r, i) => '<tr><td>' + (i + 1) + '</td><td><b>' + esc(nameOf.get(r._id) || 'User') + '</b></td><td><code>' + esc(r._id) + '</code></td><td><b>' + r.n + '</b></td><td>' + new Date(r.last).toISOString().slice(11, 19) + ' UTC</td><td>' + btn(r._id, bannedOf.get(r._id)) + '</td></tr>').join('') + '</table>'
+        : '<p style="color:#7e8ba3;font-size:12px">Pichle 10 minute me koi active user nahi.</p>';
+    const total = totalRow[0] ? totalRow[0].t : 0;
     res.send(`<!DOCTYPE html><html><head><title>Ads List</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#60a5fa;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
 .lo{background:#1d2a40;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
@@ -2498,12 +2415,10 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="top"><h1>🎬 Ads List</h1><a class="lo" href="/admin/dashboard">← Dashboard</a></div>
 <div class="grid">
 <div class="st"><small>Total ads (sab users)</small><div>${Number(total).toLocaleString('en-US')}</div></div>
-<div class="st"><small>Ads dekhne wale users</small><div>${users2}</div></div>
-<div class="st"><small>Abhi ads dekh rahe</small><div>${openRows.length}</div></div>
-<div class="st"><small>Aaj ke ads</small><div>${todayRows.reduce((t, r) => t + r.n, 0)}</div></div>
-</div>
+<div class="st"><small>Abhi ads dekh rahe</small><div>${await AdSession.countDocuments({ status: 'OPEN', startedAt: { $gt: now - AD_TOKEN_TTL_MS } })}</div></div>
+<div class="st"><small>Aaj ke ads</small><div>${todayRows.reduce((t, r) => t + r.n, 0)}</div></div></div>
 <div class="card"><h3>☑️ Multiple select (Block / Unblock)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Neeche table me checkbox tick karo, ya sab select karo. Selected: <b id="selCnt">0</b></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="b" data-sel="all">Sab select</button><button class="b" data-sel="none">Clear</button><button class="b r" data-bulk="block">Selected ko Block</button><button class="b g" data-bulk="unblock">Selected ko Unblock</button></div></div>
-<div class="card"><h3>🟢 Active users (pichle 10 minute)</h3>${actHtml}</div>
+<div class="card"><h3>🟢 Active users (pichle 10 minute)</h3>${activeHtml}</div>
 <div class="card"><h3>Top 300 users (total ads ke hisaab se)</h3>
 <table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Abhi</th><th>Reward</th><th>Status</th><th>Action</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
 <script>
@@ -2563,80 +2478,81 @@ app.post('/admin/ads-list/bulk', checkAdmin, wrap(async (req, res) => {
     }
 }));
 
-// ---------- MONETAG S2S POSTBACK ----------
-const MonetagPostback = mongoose.models.MonetagPostback || mongoose.model('MonetagPostback', new mongoose.Schema({
-    dedupeKey: { type: String, required: true, unique: true },
-    ymid: { type: String, default: '', index: true },
-    eventType: { type: String, default: '' },
-    rewardEventType: { type: String, default: '' },
-    zoneId: { type: String, default: '' },
-    subZoneId: { type: String, default: '' },
-    requestVar: { type: String, default: '' },
-    telegramId: { type: String, default: '' },
-    estimatedPrice: { type: String, default: '' },
-    verdict: { type: String, default: '' },
-    reason: { type: String, default: '' },
-    ip: { type: String, default: '' },
-    ua: { type: String, default: '' },
-    at: { type: Number, default: Date.now }
+// =====================================================
+// ADSGRAM HIGH-EARNING ADS (Monetag "Watch Ads" se alag)
+// 500,000 BabyDoge per ad | 20 ads / rolling 24 ghante | poora 15s watch
+// Early claim = session EXPIRE -> user dobara "Watch AdsGram Ad" dabaye
+// =====================================================
+const XAD_REWARD = 500000 * U;
+const XAD_LIMIT = 20;
+const XAD_WINDOW_MS = 24 * 3600 * 1000;
+const XAD_MIN_MS = 15 * 1000;
+const XAD_TTL_MS = 10 * 60 * 1000;
+
+const XadSession = mongoose.models.XadSession || mongoose.model('XadSession', new mongoose.Schema({
+    token: { type: String, required: true, unique: true },
+    userId: { type: String, required: true, index: true },
+    startedAt: { type: Number, default: 0 },
+    status: { type: String, default: 'OPEN' },          // OPEN | CLAIMED | EXPIRED
+    claimedAt: { type: Number, default: 0 },
+    createdAt: { type: Date, default: Date.now, expires: 7 * 24 * 3600 }
 }));
 
-function mtSafeEq(a, b) {
-    const x = crypto.createHash('sha256').update(String(a)).digest();
-    const y = crypto.createHash('sha256').update(String(b)).digest();
-    return crypto.timingSafeEqual(x, y);
-}
-
-app.get('/api/monetag/postback', async (req, res) => {
-    try {
-        if (!MONETAG_POSTBACK_SECRET) return res.sendStatus(503);
-        const q = req.query || {};
-        const given = String(q.secret || '');
-        if (!given || !mtSafeEq(given, MONETAG_POSTBACK_SECRET)) {
-            console.log('Monetag postback rejected: bad secret from', normIp(req.ip));
-            return res.sendStatus(403);
-        }
-        const ymid = String(q.ymid || '').slice(0, 64);
-        const eventType = String(q.event_type || '').slice(0, 20);
-        const rewardType = String(q.reward_event_type || '').slice(0, 20);
-        const zoneId = String(q.zone_id || '').slice(0, 20);
-        const subZoneId = String(q.sub_zone_id || '').slice(0, 20);
-        const requestVar = String(q.request_var || '').slice(0, 120);
-        const telegramId = String(q.telegram_id || '').replace(/[^0-9]/g, '').slice(0, 20);
-        const price = String(q.estimated_price || '').slice(0, 20);
-        const dedupeKey = [ymid, eventType, rewardType].join('|');
-
-        let verdict = 'IGNORED', reason = '', sessionOk = false;
-        if (!ymid) reason = 'empty ymid (ad ka session id nahi aaya)';
-        else if (requestVar === 'auto') reason = 'In-App Interstitial (kabhi reward nahi)';
-        else if (eventType !== 'impression') reason = 'event_type=' + eventType + ' (sirf impression par reward)';
-        else if (rewardType !== 'valued') reason = 'reward_event_type=' + rewardType + ' (sirf valued par reward)';
-        else if (zoneId !== MONETAG_ZONE_ID) { verdict = 'REJECTED'; reason = 'zone_id mismatch: ' + zoneId; }
-        else if (!telegramId) reason = 'telegram_id empty (Telegram user verify nahi ho saka)';
-        else {
-            const sess = await AdSession.findOne({ txId: ymid }, { userId: 1, status: 1 }).lean();
-            if (!sess) reason = 'koi matching ad session nahi (ymid)';
-            else if (String(sess.userId) !== telegramId) { verdict = 'REJECTED'; reason = 'telegram_id session owner se match nahi karta'; }
-            else { verdict = 'ACCEPTED'; sessionOk = true; reason = 'valued impression confirmed'; }
-        }
-        if (sessionOk) verdict = 'ACCEPTED';
-
-        try {
-            await MonetagPostback.create({ dedupeKey, ymid, eventType, rewardEventType: rewardType, zoneId, subZoneId, requestVar, telegramId, estimatedPrice: price, verdict: verdict === 'IGNORED' && reason === '' ? 'IGNORED' : verdict, reason, ip: normIp(req.ip), ua: String(req.headers['user-agent'] || '').slice(0, 200), at: Date.now() });
-        } catch (e) {
-            if (e && e.code === 11000) return res.sendStatus(200);
-            throw e;
-        }
-        if (verdict === 'ACCEPTED') {
-            await AdSession.updateOne({ txId: ymid, userId: telegramId }, { $set: { monetagOk: true, monetagAt: Date.now(), monetagPrice: Number(price) || 0 } });
-        }
-        if (verdict === 'REJECTED') console.log('Monetag postback REJECTED:', reason, 'ymid', ymid, 'tg', telegramId);
-        res.sendStatus(200);
-    } catch (e) {
-        console.log('Monetag postback error:', e.message);
-        res.sendStatus(500);
-    }
+const xadCount = uid => XadSession.countDocuments({
+    userId: String(uid), status: 'CLAIMED', claimedAt: { $gt: Date.now() - XAD_WINDOW_MS }
 });
+
+// Frontend ke liye: aaj kitne ads ho chuke
+app.post('/api/xad/status', auth, wrap(async (req, res) => {
+    const today = await xadCount(req.user.id);
+    res.json({ ok: true, today, limit: XAD_LIMIT });
+}));
+
+// Ad shuru: server par timer start, token milta hai
+app.post('/api/xad/start', auth, wrap(async (req, res) => {
+    const u = req.user;
+    if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    if (u.secStatus === 'SECURITY_BLOCKED') return res.status(403).json({ ok: false, error: 'Account blocked for security reasons.' });
+    if (!rl('xadstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
+    const guard = await telegramGuard(u);
+    if (guard) return res.json({ ok: false, error: guard });
+    if ((await xadCount(u.id)) >= XAD_LIMIT) {
+        return res.json({ ok: false, error: 'Daily limit reached (20 ads). Come back after 24 hours.' });
+    }
+    // Purane OPEN sessions band (ek waqt me ek hi ad)
+    await XadSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+    const token = crypto.randomBytes(16).toString('hex');
+    await XadSession.create({ token, userId: u.id, startedAt: Date.now(), status: 'OPEN' });
+    res.json({ ok: true, token, minWatch: XAD_MIN_MS });
+}));
+
+// Claim: sirf 15s guzarne ke baad, aur sirf ek bar
+app.post('/api/xad/claim', auth, wrap(async (req, res) => {
+    const u = req.user;
+    const tok = String(req.body.token || '');
+    if (!/^[a-f0-9]{32}$/.test(tok)) return res.json({ ok: false, error: 'Invalid ad session.' });
+    if ((await xadCount(u.id)) >= XAD_LIMIT) return res.json({ ok: false, error: 'Daily limit reached (20 ads).' });
+
+    const now = Date.now();
+    // ATOMIC: OPEN -> CLAIMED sirf tab jab 15s guzar chuke hon aur session 10 min se purana na ho
+    const s = await XadSession.findOneAndUpdate(
+        { token: tok, userId: u.id, status: 'OPEN', startedAt: { $gte: now - XAD_TTL_MS, $lte: now - XAD_MIN_MS } },
+        { $set: { status: 'CLAIMED', claimedAt: now } },
+        { new: true }
+    );
+    if (!s) {
+        const f = await XadSession.findOne({ token: tok, userId: u.id, status: 'OPEN' }).lean();
+        if (f && now - f.startedAt < XAD_MIN_MS) {
+            // Jaldi claim = session khatam, user ko dobara ad dekhna hoga
+            await XadSession.updateOne({ _id: f._id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+            return res.json({ ok: false, error: 'Ad 15 seconds se pehle band ho gaya. Reward nahi mila. Dobara "Watch AdsGram Ad" dabao aur poora ad dekho.' });
+        }
+        return res.json({ ok: false, error: 'Ad session expired. Please watch the ad again.' });
+    }
+
+    await User.updateOne({ id: u.id }, { $inc: { balance: XAD_REWARD } });
+    res.json({ ok: true, reward: XAD_REWARD / U, today: await xadCount(u.id), limit: XAD_LIMIT });
+}));
 
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
 
@@ -2652,7 +2568,7 @@ const httpServer = app.listen(PORT, async () => {
         });
         console.log(r.ok ? '✅ Telegram webhook set' : '❌ Webhook failed', r.description || '');
 
-        // KEEP-ALIVE: Render free server ko jagaye rakhta hai.
+        // KEEP-ALIVE: Render free server 15 min idle par so jata hai.
         setInterval(() => {
             fetch(PUBLIC_URL + '/health', { signal: AbortSignal.timeout(10000) }).catch(() => {});
         }, 10 * 60 * 1000).unref();
