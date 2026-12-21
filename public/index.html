@@ -599,10 +599,9 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <div class="card xad-card">
         <div class="xad-head"><span class="xad-tag">🔥 HIGH EARNING ADS</span><b class="xad-pill" id="xad-count">0 / 20</b></div>
         <div class="tm"><b>AdsGram Video Ads</b><span class="rw-xad">+500000 BabyDoge per ad</span>
-        <small>Ek ad poora (15 seconds) dekho, phir reward milega. Daily limit 20 ads, 24 ghante baad reset.</small></div>
-        <button class="btn btn-gold" id="xad-btn" onclick="xadWatch()" style="margin-top:12px">▶ Watch AdsGram Ad</button>
-        <small class="xad-note" id="xad-note">Ad poora dekho, skip kiya to reward nahi milega.</small>
+        <small>Watch each ad for the full 15 seconds to earn your reward. Daily limit is 20 ads. The limit resets 24 hours after your first ad.</small></div>
       </div>
+      <div class="ad-list" id="xad-list"></div>
     </div>
 
     <!-- ===== MONETAG WATCH ADS (Open -> watch -> Claim) ===== -->
@@ -1964,10 +1963,10 @@ function contestWatch() {
 
 /* =====================================================
    HIGH EARNING ADS (AdsGram) - Monetag "Watch Ads" se bilkul alag
-   - Block ID 66924, 500,000 BabyDoge per ad, 20 ads / 24 ghante
+   - Block ID 66962, 500,000 BabyDoge per ad, 20 ads / 24 ghante
    - Server par start + claim (15s poora watch) enforce hota hai
    ===================================================== */
-const ADSGRAM_BLOCK_ID = '66924';
+const ADSGRAM_BLOCK_ID = '66962';
 const XAD_MIN_WATCH = 15000;
 const XAD_LIMIT_DEFAULT = 20;
 let xadBusy = false, xadToday = 0, xadLimit = XAD_LIMIT_DEFAULT, xadController = null;
@@ -1979,30 +1978,58 @@ function xadGetController() {
     return xadController;
 }
 
+let xadBuilt = 0;
+function xadBuild() {
+    const box = $id('xad-list'); if (!box || xadBuilt === xadLimit) return;
+    let h = '';
+    for (let i = 0; i < xadLimit; i++) {
+        h += '<div class="ad-card" id="xadc-' + i + '">' +
+            '<div class="ad-art"><i class="fa-solid fa-clapperboard"></i><img src="' + AX_LOGO + '" alt=""></div>' +
+            '<div class="ad-div"></div>' +
+            '<div class="ad-body"><b>AdsGram Ad #' + (i + 1) + '</b>' +
+            '<span class="ad-pill"><i class="fa-solid fa-circle-check"></i><em>+500000 BabyDoge</em></span>' +
+            '<small id="xadh-' + i + '"></small></div>' +
+            '<button class="ad-btn" id="xadb-' + i + '" onclick="xadWatch(' + i + ')">Watch</button></div>';
+    }
+    box.innerHTML = h;
+    xadBuilt = xadLimit;
+}
+
 function renderXad() {
     const c = $id('xad-count'); if (c) c.innerText = xadToday + ' / ' + xadLimit;
-    const b = $id('xad-btn'); if (!b) return;
-    const full = xadToday >= xadLimit;
-    b.disabled = xadBusy || full;
-    b.innerText = xadBusy ? 'Please wait...' : (full ? 'Daily limit reached' : '▶ Watch AdsGram Ad');
-    b.classList.toggle('btn-disabled', b.disabled);
-    const n = $id('xad-note');
-    if (n) n.innerText = full
-        ? '20 ads ki limit khatam. 24 ghante baad dobara reset hogi.'
-        : 'Ad poora dekho (kam az kam 15 seconds). Skip kiya to reward nahi milega.';
+    xadBuild();
+    for (let i = 0; i < xadLimit; i++) {
+        const b = $id('xadb-' + i); if (!b) continue;
+        let text, cls = 'ad-btn', dis = false, hint;
+        if (i < xadToday) { text = 'Done ✓'; cls += ' off'; dis = true; hint = 'Reward claimed.'; }
+        else if (i === xadToday) {
+            if (xadBusy) { text = 'Please wait...'; cls += ' off'; dis = true; hint = 'Watch the full 15 seconds to get your reward.'; }
+            else { text = 'Watch ›'; hint = 'Watch the full 15 seconds. If you skip, you get no reward.'; }
+        } else { text = 'Locked'; cls += ' off'; dis = true; hint = i === xadToday + 1 ? 'Finish the previous ad first.' : 'Unlocks after the previous ad.'; }
+        if (b.innerText !== text) b.innerText = text;
+        if (b.className !== cls) b.className = cls;
+        b.disabled = dis;
+        const h = $id('xadh-' + i); if (h && h.innerText !== hint) h.innerText = hint;
+    }
 }
 
 async function xadStatus() {
     const r = await api('/api/xad/status');
     if (r && r.ok) { xadToday = Number(r.today) || 0; xadLimit = Number(r.limit) || XAD_LIMIT_DEFAULT; renderXad(); }
 }
+// Refresh the AdsGram counter every minute while the tab is open (so the 24h reset shows up)
+setInterval(() => {
+    const t = $id('tab-ads'), p = $id('panel-xad');
+    if (t && t.classList.contains('active') && p && p.style.display !== 'none' && !document.hidden && !xadBusy) xadStatus();
+}, 60000);
 
-async function xadWatch() {
+async function xadWatch(i) {
     if (!S || !S.isVerified) { showVerify(); return; }
     if (xadBusy || busy || adBusy) return;
-    if (xadToday >= xadLimit) { showToast('Daily limit khatam. 24 ghante baad dobara try karo.'); return; }
+    if (typeof i === 'number' && i !== xadToday) return;
+    if (xadToday >= xadLimit) { showToast('Daily limit reached. Try again after 24 hours.'); return; }
     const ctrl = xadGetController();
-    if (!ctrl) { showToast('Ad abhi load nahi hua. Thori dair baad try karo.'); return; }
+    if (!ctrl) { showToast('Ad is not ready yet. Please try again shortly.'); return; }
 
     xadBusy = true; renderXad();
     try {
@@ -2012,15 +2039,17 @@ async function xadWatch() {
         const t0 = Date.now();
         let completed = false;
         try { await ctrl.show(); completed = true; } catch (e) { completed = false; }
-        if (!completed) { showToast('Ad skip ya adhura reh gaya. Reward nahi mila.'); return; }
+        if (!completed) { showToast('Ad was skipped or not completed. No reward.'); return; }
 
-        // 15 second poore hone tak claim nahi hoga (client + server dono check karte hain)
-        const elapsed = Date.now() - t0;
-        if (elapsed < XAD_MIN_WATCH) await sleep(XAD_MIN_WATCH - elapsed + 300);
+        // The full 15 seconds is mandatory: closing early = no reward
+        if (Date.now() - t0 < XAD_MIN_WATCH - 500) {
+            showToast('You must watch the full 15 seconds to earn the reward.');
+            return;
+        }
 
         const cl = await api('/api/xad/claim', { token: st.token });
-        if (!cl.ok) { showToast(cl.error || 'Reward confirm nahi hua'); return; }
-        showToast('+500000 BabyDoge claim ho gaya!');
+        if (!cl.ok) { showToast(cl.error || 'Reward could not be confirmed'); return; }
+        showToast('+500000 BabyDoge claimed!');
         xadToday = Number(cl.today) || xadToday + 1;
         xadLimit = Number(cl.limit) || xadLimit;
         refreshMe();
