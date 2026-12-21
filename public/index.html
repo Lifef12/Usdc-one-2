@@ -392,13 +392,14 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
 .ct-prize.g2{background:linear-gradient(90deg,#d9dde6,#f1f3f8)}
 .ct-prize.g3{background:linear-gradient(90deg,#e8b48a,#f6dcc6)}
 /* ===== HIGH EARNING ADS (AdsGram) ===== */
-.xad-card{background-image:linear-gradient(160deg,rgba(255,255,255,.55),rgba(255,255,255,0) 45%);border:3px solid var(--ink);margin-top:14px}
+.xad-card{background-image:linear-gradient(160deg,rgba(255,255,255,.55),rgba(255,255,255,0) 45%);border:3px solid var(--ink);margin-top:0}
 .xad-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
 .xad-tag{font-size:12px;font-weight:800;letter-spacing:.5px;background:var(--p);border:var(--bd);border-radius:99px;padding:3px 10px}
 .xad-pill{font-size:13px;font-weight:800;background:var(--w);border:var(--bd);border-radius:99px;padding:3px 12px}
 .rw-xad{display:inline-block;font-weight:800;font-size:12px;background:var(--m);border:1.5px solid var(--ink);border-radius:6px;padding:0 6px;margin-top:3px}
 .xad-note{display:block;font-size:12px;color:var(--mu);margin-top:8px;line-height:1.4;font-weight:600}
 .xad-extra{margin-top:10px;width:100%}
+#panel-xad,#panel-ads{display:flex;flex-direction:column;gap:12px}
 </style>
 </head>
 <body>
@@ -558,16 +559,12 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <button class="btn btn-green" onclick="switchTab('tasks')"><i class="fa-solid fa-gift"></i> Free BabyDoge</button>
       <button class="btn btn-green" onclick="switchTab('withdraw')"><i class="fa-solid fa-wallet"></i> Withdraw</button>
     </div>
-    <button class="btn btn-gold xad-extra" onclick="xadWatch()"><i class="fa-solid fa-bolt"></i> Earn Extra Income</button>
+    <button class="btn btn-gold xad-extra" onclick="openAds('xad')"><i class="fa-solid fa-bolt"></i> Earn Extra Income</button>
   </section>
 
+  <!-- ================= TASKS TAB (sirf 2 Telegram + 2 YouTube) ================= -->
   <section id="tab-tasks" class="tab-content">
-    <div class="title-header">Earn</div>
-    <div class="seg">
-      <button class="on" id="seg-tasks" onclick="switchEarnSeg('tasks')"><i class="fa-solid fa-list-check"></i> Tasks</button>
-      <button id="seg-ads" onclick="switchEarnSeg('ads')"><i class="fa-solid fa-circle-play"></i> Watch Ads</button>
-    </div>
-    <div id="panel-tasks">
+    <div class="title-header">Tasks</div>
     <p class="sub">Complete social tasks and earn <b class="rw-task-n">5M BabyDoge</b> each.</p>
     <div class="card">
       <!-- Task: Join Telegram (1st task - Payment Channel) -->
@@ -587,18 +584,28 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
         <div class="tm"><b>YouTube 2</b><span class="rw-task">+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
         <button class="btn btn-green" id="task-yt2-btn" onclick="handleYT('yt2','https://youtube.com/@noor-e-eman-j4x?si=c2J3wV8q8aTyg1GF')">Open</button></div>
     </div>
+  </section>
+
+  <!-- ================= ADS TAB (High Earning = AdsGram | Monetag Ads) ================= -->
+  <section id="tab-ads" class="tab-content">
+    <div class="title-header">Ads</div>
+    <div class="seg">
+      <button class="on" id="seg-xad" onclick="switchAdSeg('xad')">🔥 High Earning</button>
+      <button id="seg-ads" onclick="switchAdSeg('ads')"><i class="fa-solid fa-circle-play"></i> Monetag Ads</button>
+    </div>
 
     <!-- ===== HIGH EARNING ADS (AdsGram, 20 per day) ===== -->
-    <div class="card xad-card">
-      <div class="xad-head"><span class="xad-tag">🔥 HIGH EARNING ADS</span><b class="xad-pill" id="xad-count">0 / 20</b></div>
-      <div class="tm"><b>AdsGram Video Ads</b><span class="rw-xad">+500000 BabyDoge per ad</span>
-      <small>Ek ad poora (15 seconds) dekho, phir reward milega. Daily limit 20 ads, 24 ghante baad reset.</small></div>
-      <button class="btn btn-gold" id="xad-btn" onclick="xadWatch()" style="margin-top:12px">▶ Watch AdsGram Ad</button>
-      <small class="xad-note" id="xad-note">Ad poora dekho, skip kiya to reward nahi milega.</small>
-    </div>
+    <div id="panel-xad">
+      <div class="card xad-card">
+        <div class="xad-head"><span class="xad-tag">🔥 HIGH EARNING ADS</span><b class="xad-pill" id="xad-count">0 / 20</b></div>
+        <div class="tm"><b>AdsGram Video Ads</b><span class="rw-xad">+500000 BabyDoge per ad</span>
+        <small>Ek ad poora (15 seconds) dekho, phir reward milega. Daily limit 20 ads, 24 ghante baad reset.</small></div>
+        <button class="btn btn-gold" id="xad-btn" onclick="xadWatch()" style="margin-top:12px">▶ Watch AdsGram Ad</button>
+        <small class="xad-note" id="xad-note">Ad poora dekho, skip kiya to reward nahi milega.</small>
+      </div>
     </div>
 
-    <!-- ===== WATCH ADS (task style: Open -> watch -> Claim) ===== -->
+    <!-- ===== MONETAG WATCH ADS (Open -> watch -> Claim) ===== -->
     <div id="panel-ads" style="display:none">
       <p class="sub"><i class="fa-solid fa-bullhorn" style="color:#7c3aed;margin-right:4px"></i>Open an ad, watch it fully &amp; come back to claim <b class="rw-ad-n">+100000 BabyDoge</b>. <b>Unlimited</b> ads every day!</p>
       <div class="card">
@@ -697,8 +704,8 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
 
 <nav class="bottom-nav"><div>
   <a class="nav-item active" id="nav-home" onclick="switchTab('home')"><i class="fa-solid fa-hand-pointer"></i><span>Tap</span></a>
-  <a class="nav-item" id="nav-tasks" onclick="switchTab('tasks');switchEarnSeg('tasks')"><i class="fa-solid fa-bolt"></i><span>Tasks</span></a>
-  <a class="nav-item" id="nav-ads" onclick="openAds()"><i class="fa-solid fa-circle-play"></i><span>Ads</span></a>
+  <a class="nav-item" id="nav-tasks" onclick="switchTab('tasks')"><i class="fa-solid fa-bolt"></i><span>Tasks</span></a>
+  <a class="nav-item" id="nav-ads" onclick="openAds('xad')"><i class="fa-solid fa-circle-play"></i><span>Ads</span></a>
   <a class="nav-item" id="nav-contest" onclick="switchTab('contest')"><i class="fa-solid fa-trophy"></i><span>Contest</span></a>
   <a class="nav-item" id="nav-earn" onclick="switchTab('earn')"><i class="fa-solid fa-user-group"></i><span>Team</span></a>
   <a class="nav-item" id="nav-withdraw" onclick="switchTab('withdraw')"><i class="fa-solid fa-sack-dollar"></i><span>Cash</span></a>
@@ -1672,7 +1679,7 @@ function ensureAdCards() { if (adCount === 0) addAdCards(AD_BATCH + 2); }
 
 // User neeche scroll kare to naye ads aate rehte hain, koi limit nahi
 function adFill() {
-    const panel = $id('panel-ads'), tab = $id('tab-tasks');
+    const panel = $id('panel-ads'), tab = $id('tab-ads');
     if (!panel || panel.style.display === 'none' || !tab || !tab.classList.contains('active')) return;
     let guard = 0;
     while (guard++ < 10 && (window.innerHeight + window.scrollY) >= (document.documentElement.scrollHeight - 700)) addAdCards(AD_BATCH);
@@ -1712,18 +1719,18 @@ function renderAdBtn() {
 }
 setInterval(() => { const p = $id('panel-ads'); if (p && p.style.display !== 'none' && !document.hidden) renderAdBtn(); }, 1000);
 
-function openAds() {
-    switchTab('tasks'); switchEarnSeg('ads');
-    document.getElementById('nav-tasks').classList.remove('active');
-    document.getElementById('nav-ads').classList.add('active');
+/* ===== ADS TAB: High Earning (AdsGram) | Monetag Ads ===== */
+function openAds(k) {
+    switchTab('ads');
+    switchAdSeg(k || 'xad');
 }
-function switchEarnSeg(k) {
-    document.getElementById('panel-tasks').style.display = k === 'tasks' ? '' : 'none';
+function switchAdSeg(k) {
+    document.getElementById('panel-xad').style.display = k === 'xad' ? '' : 'none';
     document.getElementById('panel-ads').style.display = k === 'ads' ? '' : 'none';
-    document.getElementById('seg-tasks').classList.toggle('on', k === 'tasks');
+    document.getElementById('seg-xad').classList.toggle('on', k === 'xad');
     document.getElementById('seg-ads').classList.toggle('on', k === 'ads');
     if (k === 'ads') { renderAdBtn(); setTimeout(adFill, 60); }
-    if (k === 'tasks') xadStatus();
+    if (k === 'xad') xadStatus();
 }
 
 async function watchAd(i) {
@@ -1886,8 +1893,8 @@ async function requestWithdraw() {
 
 /* =====================================================
    WEEKLY CONTEST  (points sirf server deta hai)
-   Contest ka WATCH ADS button ab Ads page par redirect karta hai.
-   Ads page ka har claimed ad = +1 Weekly Point (server side).
+   Contest ka WATCH ADS button Monetag Ads par le jata hai.
+   Monetag ka har claimed ad = +1 Weekly Point (server side).
    ===================================================== */
 let CT = null, ctBusy = false, ctLoading = false;
 const ctN = n => Math.floor(Number(n) || 0).toLocaleString('en-US');
@@ -1948,11 +1955,11 @@ function renderContest() {
         '<div class="ct-prize' + (i < 3 ? ' g' + (i + 1) : '') + '"><span>' + (sfx[i] || (i + 1) + 'th Place') + '</span><b>' + ctN(p) + ' BABY DOGE</b></div>').join('');
 }
 
-// Contest page ka WATCH ADS button: seedha Ads page par le jata hai.
-// Ads page ka har claimed ad Weekly Contest me +1 point bhi deta hai (server side).
+// Contest page ka WATCH ADS button: seedha Ads tab ke Monetag section par le jata hai.
+// Monetag ka har claimed ad Weekly Contest me +1 point bhi deta hai (server side).
 function contestWatch() {
     if (!S || !S.isVerified) { showVerify(); return; }
-    openAds();
+    openAds('ads');
 }
 
 /* =====================================================
