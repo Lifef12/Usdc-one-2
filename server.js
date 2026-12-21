@@ -821,10 +821,62 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.send(dbReady() ? 'OK' : 'OK (database connecting)'));
-app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v14-security-off' }));
+app.get('/api/ping', (req, res) => res.json({ ok: true, db: dbReady(), version: 'babydoge-tapfi-v15-fixed' }));
 
-// Join prompt text (original file me define nahi tha, isliye /start par join message nahi jata tha)
+// =====================================================
+// BOT /start VERIFY HELPERS (FIX: ye functions file me missing the -> "verifyUserNow is not defined")
+// =====================================================
 const JOIN_TEXT = '👋 <b>Welcome to BabyDoge TapFi!</b>\n\nTo start earning, please join both channels below, then tap <b>Check / Verify</b>.';
+
+// Welcome ke neeche wale buttons: App kholo + channels
+function welcomeKb() {
+    const rows = [];
+    if (PUBLIC_URL.startsWith('https://')) rows.push([{ text: '🚀 Open App', web_app: { url: PUBLIC_URL } }]);
+    rows.push([{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }]);
+    rows.push([{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }]);
+    return { inline_keyboard: rows };
+}
+
+// Join karne ka message + Check button
+async function sendJoinPrompt(chatId, note) {
+    const kb = {
+        inline_keyboard: [
+            [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
+            [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }],
+            [{ text: '✅ Check / Verify', callback_data: 'check_verify' }]
+        ]
+    };
+    return sendMsg(chatId, JOIN_TEXT + (note ? '\n\n⚠️ ' + esc(note) : ''), kb);
+}
+
+// 'OK' = dono channels join + verified | 'NOT' = join nahi kiya | 'ERROR' = Telegram check fail
+async function verifyUserNow(userId) {
+    const id = String(userId);
+    const r = await checkVerifyChannels(id);
+    if (r.error) return 'ERROR';
+    if (!r.ok) return 'NOT';
+
+    const u = await User.findOneAndUpdate({ id }, { isVerified: true }, { new: true });
+    if (!u) return 'ERROR';
+    meCheckAt.set(id, Date.now());
+    guardAt.delete(id);
+
+    try {
+        if (!secGate(u, 'reward')) {
+            await User.findOneAndUpdate(
+                { id, joinBonus: { $ne: true } },
+                { $set: { joinBonus: true }, $inc: { balance: JOIN_BONUS } }
+            );
+        }
+    } catch (e) { console.log('joinBonus error (ignored):', e.message); }
+
+    try {
+        await creditReferral(id);
+        await creditPendingForReferrer(id);
+    } catch (e) { console.log('Referral step error (ignored):', e.message); }
+
+    return 'OK';
+}
 
 // ---------- USER API ----------
 
@@ -1479,10 +1531,6 @@ app.post('/api/webhook', async (req, res) => {
                     console.log(`Referral linked: ${chatId} <- ${referrer}`);
                 }
 
-                const kb = [
-                    [{ text: '📢 Official Updates Channel', url: CHANNEL_UPDATES.url }],
-                    [{ text: '💸 Official Payouts Channel', url: CHANNEL_PAYOUTS.url }]
-                ];
                 const vs = await verifyUserNow(chatId);
                 if (vs === 'OK') await sendWelcome(chatId, welcomeKb());
                 else await sendJoinPrompt(chatId, vs === 'ERROR' ? 'Channel check abhi nahi ho saka. Thori der baad "Check / Verify" dabao.' : null);
@@ -1746,10 +1794,10 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <tr><td>👥 Referral bonus</td><td>${s.refs || 0}</td><td><b>${fmtD(rwRefs)} ${COIN}</b></td></tr>
 <tr><td>🎁 Joining bonus</td><td>${s.join || 0}</td><td><b>${fmtD(rwJoin)} ${COIN}</b></td></tr>
 <tr><td>🎬 Watch Ads</td><td>${totalAds}</td><td><b>${fmtD(rwAds)} ${COIN}</b></td></tr>
-<tr><td>👆 Tap + Daily + Admin (est.)</td><td>-</td><td><b>${fmtD(rwTap)} ${COIN}</b></td></tr>
+<tr><td>👆 Tap + Daily + AdsGram + Admin (est.)</td><td>-</td><td><b>${fmtD(rwTap)} ${COIN}</b></td></tr>
 <tr><td><b>TOTAL</b></td><td></td><td><b>${fmtD(rwAll)} ${COIN}</b></td></tr>
 </table>
-<p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
+<p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus, AdsGram ads aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
 <div class="card"><h3>🧹 Channel Sweep (manual)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:8px">Auto sweep band hai (isse verified count achanak nahi girta). Is button se jab chaho sab verified users ko channel ke liye live check kar sakte ho; jo channel chhod chuke honge wo unverify honge.</p><p style="font-size:12px;margin-bottom:10px">${sweepText()}</p><button class="b g" style="width:100%" data-act="sweep">Re-check all verified users now</button></div>
 <div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<p style="font-size:12px;margin-bottom:8px">🔴 High risk: <b>${riskHigh}</b> &nbsp; 🟡 Medium: <b>${riskMed}</b> &nbsp; 🟢 Low: <b>${pending.length - riskHigh - riskMed}</b></p><button class="b g" style="width:100%;margin-bottom:8px" data-act="apprall">✅ Approve ALL pending (${pending.length})</button><button class="b g" style="width:100%;margin-bottom:8px;background:#0e9f6e" data-act="apprsafe">✅ Approve all EXCEPT 🔴 High-risk</button>${riskHigh ? `<button class="b r" style="width:100%;margin-bottom:10px" data-act="rejhigh">Reject all 🔴 High-risk requests (balance refund)</button>` : ''}<table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Risk</th><th>Action</th></tr>${reqRows}</table>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
@@ -1784,6 +1832,53 @@ app.post('/admin/action', checkAdmin, wrap(async (req, res) => {
     const r = await resolveWithdraw(reqId, action === 'approve');
     if (!r.ok) return res.json({ ok: false, message: r.message });
     res.json({ ok: true, message: `Request ${action}d!` });
+}));
+
+// FIX: ye 3 admin routes dashboard buttons ke liye missing the
+app.post('/admin/sweep', checkAdmin, wrap(async (req, res) => {
+    if (sweepState.running) return res.json({ ok: false, message: `Sweep already running: ${sweepState.done}/${sweepState.total}` });
+    sweepChannels();
+    res.json({ ok: true, message: 'Sweep shuru ho gaya. Kuch minute baad dashboard refresh karo.' });
+}));
+
+app.post('/admin/approveall', checkAdmin, wrap(async (req, res) => {
+    if (approveAllRunning) return res.json({ ok: false, message: 'Approve-all pehle se chal raha hai. Thora wait karo.' });
+    const skipHigh = !!req.body.skipHigh;
+    const list = await PendingRequest.find({}).sort({ _id: 1 }).lean();
+    if (!list.length) return res.json({ ok: false, message: 'No pending requests.' });
+    approveAllRunning = true;
+    res.json({ ok: true, message: `Approving ${list.length} request(s) in background${skipHigh ? ' (high-risk skip)' : ''}. 1-2 minute baad page refresh karo.` });
+    (async () => {
+        let n = 0, skipped = 0;
+        try {
+            for (const p of list) {
+                if (skipHigh) {
+                    const rk = await withdrawRisk(p.userId, p.address).catch(() => ({ level: 'LOW' }));
+                    if (rk.level === 'HIGH') { skipped++; continue; }
+                }
+                try { const r = await resolveWithdraw(p.reqId, true); if (r.ok) n++; }
+                catch (e) { console.log('approveall error', p.reqId, e.message); }
+                await sleep(3200);
+            }
+        } finally {
+            approveAllRunning = false;
+            console.log(`✅ Approve-all done: ${n} approved, ${skipped} skipped`);
+        }
+    })();
+}));
+
+app.post('/admin/rejecthigh', checkAdmin, wrap(async (req, res) => {
+    const list = await PendingRequest.find({}).sort({ _id: 1 }).lean();
+    if (!list.length) return res.json({ ok: false, message: 'No pending requests.' });
+    let n = 0;
+    for (const p of list) {
+        const rk = await withdrawRisk(p.userId, p.address).catch(() => ({ level: 'LOW' }));
+        if (rk.level !== 'HIGH') continue;
+        try { const r = await resolveWithdraw(p.reqId, false); if (r.ok) n++; }
+        catch (e) { console.log('rejecthigh error', p.reqId, e.message); }
+        await sleep(100);
+    }
+    res.json({ ok: true, message: `${n} high-risk request(s) rejected, balance wapas user ko mil gaya.` });
 }));
 
 app.post('/admin/balance', checkAdmin, wrap(async (req, res) => {
@@ -1940,6 +2035,8 @@ app.get('/admin/security', checkAdmin, wrap(async (req, res) => {
         User.countDocuments({ secStatus: 'SECURITY_BLOCKED' }),
         User.countDocuments({ secStatus: 'RESTRICTED', secUntil: { $gt: now } })
     ]);
+    // FIX: cnt() yahan define nahi tha -> Security page crash karta tha
+    const cnt = t => (byType.find(x => x._id === t) || {}).n || 0;
     const dt = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '-';
     const flaggedHtml = flagged.length ? `<table><tr><th>User</th><th>Status</th><th>Reason</th><th>When</th><th>Score</th><th>Ads</th><th>Action</th></tr>${flagged.map(x => {
         const st = x.secStatus === 'RESTRICTED' && Number(x.secUntil) <= now ? 'OK' : (x.secStatus || 'OK');
@@ -2420,7 +2517,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <div class="card"><h3>☑️ Multiple select (Block / Unblock)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Neeche table me checkbox tick karo, ya sab select karo. Selected: <b id="selCnt">0</b></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="b" data-sel="all">Sab select</button><button class="b" data-sel="none">Clear</button><button class="b r" data-bulk="block">Selected ko Block</button><button class="b g" data-bulk="unblock">Selected ko Unblock</button></div></div>
 <div class="card"><h3>🟢 Active users (pichle 10 minute)</h3>${activeHtml}</div>
 <div class="card"><h3>Top 300 users (total ads ke hisaab se)</h3>
-<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Abhi</th><th>Reward</th><th>Status</th><th>Action</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
+<table><tr><th>#</th><th>Username</th><th>Telegram ID</th><th>Total Ads</th><th>Aaj</th><th>Reward</th><th>Status</th><th>Action</th></tr>${rows || '<tr><td colspan="8">Abhi tak koi ad nahi dekha.</td></tr>'}</table></div>
 <script>
 document.addEventListener('click', async e => {
     const b = e.target.closest('[data-uid]'); if (!b) return;
@@ -2512,7 +2609,7 @@ app.post('/api/xad/status', auth, wrap(async (req, res) => {
 app.post('/api/xad/start', auth, wrap(async (req, res) => {
     const u = req.user;
     if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
-    if (u.secStatus === 'SECURITY_BLOCKED') return res.status(403).json({ ok: false, error: 'Account blocked for security reasons.' });
+    if (SECURITY_ON && u.secStatus === 'SECURITY_BLOCKED') return res.status(403).json({ ok: false, error: 'Account blocked for security reasons.' });
     if (!rl('xadstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
     const guard = await telegramGuard(u);
     if (guard) return res.json({ ok: false, error: guard });
