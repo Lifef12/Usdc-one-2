@@ -2577,10 +2577,10 @@ app.post('/admin/ads-list/bulk', checkAdmin, wrap(async (req, res) => {
 
 // =====================================================
 // ADSGRAM HIGH-EARNING ADS (Monetag "Watch Ads" se alag)
-// 500,000 BabyDoge per ad | 20 ads / rolling 24 ghante | poora 15s watch
+// 200,000 BabyDoge per ad | 20 ads / rolling 24 ghante | poora 15s watch
 // Early claim = session EXPIRE -> user dobara "Watch AdsGram Ad" dabaye
 // =====================================================
-const XAD_REWARD = 500000 * U;
+const XAD_REWARD = 200000 * U;
 const XAD_LIMIT = 20;
 const XAD_WINDOW_MS = 24 * 3600 * 1000;
 const XAD_MIN_MS = 15 * 1000;
