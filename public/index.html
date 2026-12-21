@@ -6,7 +6,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>BabyDoge TapFi - Free BabyDoge</title>
-<script src="https://sad.adsgram.ai/js/sad.min.js"></script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap">
@@ -391,7 +390,7 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
 .ct-prize.g1{background:linear-gradient(90deg,#ffe27a,#fff3c2)}
 .ct-prize.g2{background:linear-gradient(90deg,#d9dde6,#f1f3f8)}
 .ct-prize.g3{background:linear-gradient(90deg,#e8b48a,#f6dcc6)}
-/* ===== HIGH EARNING ADS (AdsGram) ===== */
+/* ===== HIGH EARNING ADS ===== */
 .xad-card{background-image:linear-gradient(160deg,rgba(255,255,255,.55),rgba(255,255,255,0) 45%);border:3px solid var(--ink);margin-top:0}
 .xad-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
 .xad-tag{font-size:12px;font-weight:800;letter-spacing:.5px;background:var(--p);border:var(--bd);border-radius:99px;padding:3px 10px}
@@ -586,25 +585,25 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
     </div>
   </section>
 
-  <!-- ================= ADS TAB (High Earning = AdsGram | Monetag Ads) ================= -->
+  <!-- ================= ADS TAB (High Earning Ads | Unlimited Ads) - dono Monetag ads ================= -->
   <section id="tab-ads" class="tab-content">
     <div class="title-header">Ads</div>
     <div class="seg">
       <button class="on" id="seg-xad" onclick="switchAdSeg('xad')">🔥 High Earning</button>
-      <button id="seg-ads" onclick="switchAdSeg('ads')"><i class="fa-solid fa-circle-play"></i> Monetag Ads</button>
+      <button id="seg-ads" onclick="switchAdSeg('ads')"><i class="fa-solid fa-infinity"></i> Unlimited Ads</button>
     </div>
 
-    <!-- ===== HIGH EARNING ADS (AdsGram, 20 per day) ===== -->
+    <!-- ===== HIGH EARNING ADS (20 per day) ===== -->
     <div id="panel-xad">
       <div class="card xad-card">
         <div class="xad-head"><span class="xad-tag">🔥 HIGH EARNING ADS</span><b class="xad-pill" id="xad-count">0 / 20</b></div>
-        <div class="tm"><b>AdsGram Video Ads</b><span class="rw-xad">+500000 BabyDoge per ad</span>
+        <div class="tm"><b>High Earning Video Ads</b><span class="rw-xad">+500000 BabyDoge per ad</span>
         <small>Watch each ad for the full 15 seconds to earn your reward. Daily limit is 20 ads. The limit resets 24 hours after your first ad.</small></div>
       </div>
       <div class="ad-list" id="xad-list"></div>
     </div>
 
-    <!-- ===== MONETAG WATCH ADS (Open -> watch -> Claim) ===== -->
+    <!-- ===== UNLIMITED ADS (Open -> watch -> Claim) ===== -->
     <div id="panel-ads" style="display:none">
       <p class="sub"><i class="fa-solid fa-bullhorn" style="color:#7c3aed;margin-right:4px"></i>Open an ad, watch it fully &amp; come back to claim <b class="rw-ad-n">+100000 BabyDoge</b>. <b>Unlimited</b> ads every day!</p>
       <div class="card">
@@ -1249,6 +1248,27 @@ function showRetry(msg) {
         '</p><button class="btn btn-gold" style="width:auto;padding:14px 34px" onclick="location.reload()">Try again</button>';
 }
 
+// Render free server so jata hai: pehle /api/ping se jagao (30-60s tak intezar), phir app chalao
+async function waitForServer() {
+    if (PREVIEW) return true;
+    const lp = () => document.querySelector('#ax-loader p');
+    for (let i = 0; i < 30; i++) {
+        let tm = null;
+        try {
+            const c = new AbortController();
+            tm = setTimeout(() => c.abort(), 8000);
+            const r = await fetch(API_BASE + '/api/ping?t=' + Date.now(), { signal: c.signal, cache: 'no-store' });
+            const d = await r.json();
+            if (d && d.ok && d.db) return true;
+            if (lp()) lp().textContent = 'Starting database... (' + (i + 1) + ')';
+        } catch (e) {
+            if (lp()) lp().textContent = 'Server is waking up, please wait... (' + (i + 1) + ')';
+        } finally { if (tm) clearTimeout(tm); }
+        await sleep(3000);
+    }
+    return false;
+}
+
 async function startApp() {
     if (!PREVIEW) { const g = secureGate(); if (g) { showLock(g[0], g[1], g[2]); return; } }
 
@@ -1259,6 +1279,9 @@ async function startApp() {
     ]);
     if (!DEVICE.id) DEVICE.id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(16).slice(2));
     if (dev.conflict) { showBlocked(); return; }
+
+    // Server (Render) so raha ho to pehle jagao, phir app chalao
+    await waitForServer();
 
     // Network / server wake-up par foran error nahi: kuch dafa khud dobara try (Render restart / slow network)
     let r = await api('/api/me', null, 5);
@@ -1638,8 +1661,8 @@ function switchTab(t) {
 
 
 /* =====================================================
-   WATCH ADS  (Open -> ad POORA dekho (15s) -> wapas aao -> Claim)
-   - Open  : server se one-time token leta hai (server timer shuru), phir ad dikhata hai
+   UNLIMITED ADS  (Open -> ad POORA dekho (15s) -> wapas aao -> Claim)
+   - Open  : server se one-time token leta hai (server timer shuru), phir Monetag ad dikhata hai
    - Claim : ad poora (15s) hone ke baad hi button "Claim" banta hai
    - Claim ke baad koi 30s wait NAHI: next ad foran "Open" ho jata hai
    - Reward SERVER credit karta hai (token ek hi baar chalta hai, aur 15s se pehle claim reject)
@@ -1718,7 +1741,7 @@ function renderAdBtn() {
 }
 setInterval(() => { const p = $id('panel-ads'); if (p && p.style.display !== 'none' && !document.hidden) renderAdBtn(); }, 1000);
 
-/* ===== ADS TAB: High Earning (AdsGram) | Monetag Ads ===== */
+/* ===== ADS TAB: High Earning | Unlimited Ads ===== */
 function openAds(k) {
     switchTab('ads');
     switchAdSeg(k || 'xad');
@@ -1735,7 +1758,7 @@ function switchAdSeg(k) {
 async function watchAd(i) {
     i = Number(i) || 0;
     if (!S || !S.isVerified) { showVerify(); return; }
-    if (adBusy || busy) return;
+    if (adBusy || busy || xadBusy) return;
     if (adTok && i !== adIdx) return;     // pehle wala ad claim karo
     adBusy = true; adIdx = i;
     try {
@@ -1786,7 +1809,7 @@ async function watchAd(i) {
 
 // Server se latest data lao (tap/busy ho to skip, taake koi tap na kho jaye)
 async function refreshMe() {
-    if (!S || !S.isVerified || document.hidden || pending > 0 || inflight > 0 || tapBusy || busy || adBusy || ctBusy) return;
+    if (!S || !S.isVerified || document.hidden || pending > 0 || inflight > 0 || tapBusy || busy || adBusy || xadBusy || ctBusy) return;
     const r = await api('/api/me');
     if (r.ok) setState(r.data);
 }
@@ -1892,8 +1915,8 @@ async function requestWithdraw() {
 
 /* =====================================================
    WEEKLY CONTEST  (points sirf server deta hai)
-   Contest ka WATCH ADS button Monetag Ads par le jata hai.
-   Monetag ka har claimed ad = +1 Weekly Point (server side).
+   Contest ka WATCH ADS button Unlimited Ads par le jata hai.
+   Unlimited Ads ka har claimed ad = +1 Weekly Point (server side).
    ===================================================== */
 let CT = null, ctBusy = false, ctLoading = false;
 const ctN = n => Math.floor(Number(n) || 0).toLocaleString('en-US');
@@ -1954,29 +1977,21 @@ function renderContest() {
         '<div class="ct-prize' + (i < 3 ? ' g' + (i + 1) : '') + '"><span>' + (sfx[i] || (i + 1) + 'th Place') + '</span><b>' + ctN(p) + ' BABY DOGE</b></div>').join('');
 }
 
-// Contest page ka WATCH ADS button: seedha Ads tab ke Monetag section par le jata hai.
-// Monetag ka har claimed ad Weekly Contest me +1 point bhi deta hai (server side).
+// Contest page ka WATCH ADS button: seedha Ads tab ke Unlimited Ads section par le jata hai.
+// Unlimited Ads ka har claimed ad Weekly Contest me +1 point bhi deta hai (server side).
 function contestWatch() {
     if (!S || !S.isVerified) { showVerify(); return; }
     openAds('ads');
 }
 
 /* =====================================================
-   HIGH EARNING ADS (AdsGram) - Monetag "Watch Ads" se bilkul alag
-   - Block ID 66962, 500,000 BabyDoge per ad, 20 ads / 24 ghante
+   HIGH EARNING ADS (Monetag ad, alag reward + alag limit)
+   - 500,000 BabyDoge per ad, 20 ads / 24 ghante
    - Server par start + claim (15s poora watch) enforce hota hai
    ===================================================== */
-const ADSGRAM_BLOCK_ID = '66962';
 const XAD_MIN_WATCH = 15000;
 const XAD_LIMIT_DEFAULT = 20;
-let xadBusy = false, xadToday = 0, xadLimit = XAD_LIMIT_DEFAULT, xadController = null;
-
-function xadGetController() {
-    if (!xadController && window.Adsgram) {
-        try { xadController = window.Adsgram.init({ blockId: ADSGRAM_BLOCK_ID }); } catch (e) { xadController = null; }
-    }
-    return xadController;
-}
+let xadBusy = false, xadToday = 0, xadLimit = XAD_LIMIT_DEFAULT;
 
 let xadBuilt = 0;
 function xadBuild() {
@@ -1986,7 +2001,7 @@ function xadBuild() {
         h += '<div class="ad-card" id="xadc-' + i + '">' +
             '<div class="ad-art"><i class="fa-solid fa-clapperboard"></i><img src="' + AX_LOGO + '" alt=""></div>' +
             '<div class="ad-div"></div>' +
-            '<div class="ad-body"><b>AdsGram Ad #' + (i + 1) + '</b>' +
+            '<div class="ad-body"><b>High Earning Ad #' + (i + 1) + '</b>' +
             '<span class="ad-pill"><i class="fa-solid fa-circle-check"></i><em>+500000 BabyDoge</em></span>' +
             '<small id="xadh-' + i + '"></small></div>' +
             '<button class="ad-btn" id="xadb-' + i + '" onclick="xadWatch(' + i + ')">Watch</button></div>';
@@ -2017,7 +2032,7 @@ async function xadStatus() {
     const r = await api('/api/xad/status');
     if (r && r.ok) { xadToday = Number(r.today) || 0; xadLimit = Number(r.limit) || XAD_LIMIT_DEFAULT; renderXad(); }
 }
-// Refresh the AdsGram counter every minute while the tab is open (so the 24h reset shows up)
+// Refresh the High Earning counter every minute while the tab is open (so the 24h reset shows up)
 setInterval(() => {
     const t = $id('tab-ads'), p = $id('panel-xad');
     if (t && t.classList.contains('active') && p && p.style.display !== 'none' && !document.hidden && !xadBusy) xadStatus();
@@ -2028,8 +2043,7 @@ async function xadWatch(i) {
     if (xadBusy || busy || adBusy) return;
     if (typeof i === 'number' && i !== xadToday) return;
     if (xadToday >= xadLimit) { showToast('Daily limit reached. Try again after 24 hours.'); return; }
-    const ctrl = xadGetController();
-    if (!ctrl) { showToast('Ad is not ready yet. Please try again shortly.'); return; }
+    if (typeof show_12348157 !== 'function') { showToast('Ad is not ready yet. Please try again shortly.'); return; }
 
     xadBusy = true; renderXad();
     try {
@@ -2038,7 +2052,7 @@ async function xadWatch(i) {
 
         const t0 = Date.now();
         let completed = false;
-        try { await ctrl.show(); completed = true; } catch (e) { completed = false; }
+        try { await show_12348157(); completed = true; } catch (e) { completed = false; }
         if (!completed) { showToast('Ad was skipped or not completed. No reward.'); return; }
 
         // The full 15 seconds is mandatory: closing early = no reward
