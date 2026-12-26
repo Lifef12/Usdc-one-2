@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const path = require('path');
+require('dns').setDefaultResultOrder('ipv4first');
 
 // =====================================================================
 // MASTER SWITCH: anti-fraud / security system.
@@ -1336,60 +1337,138 @@ app.post('/api/withdraw', auth, wrap(async (req, res) => {
     notifyAdminRequest(reqId, u, amt, address).catch(e => console.log('notifyAdminRequest error:', e.message));
 }));
 
-// ---------- PAYMENT PROOF POST (payment channel) ----------
-// Optional: PAYMENT_PROOF_IMG = direct image link (i.ibb.co/...jpg). Set na ho to sirf text post hoga.
-const PROOF_IMG = process.env.PAYMENT_PROOF_IMG || '';
-const maskUserId = id => { id = String(id); return id.length > 5 ? id.slice(0, 2) + '•••••' + id.slice(-3) : id; };
-const PROOF_BUTTONS = { inline_keyboard: [
-    [{ text: '🐶 Join $Baby Doge', url: `https://t.me/${BOT_USERNAME}` }],
-    [{ text: '🎁 Earn More', url: 'https://t.me/GoldCoinsAirdropTg_Bot' }]
-] };
-
-function paymentProofText({ uname, userId, amount, address, txHash }) {
-    return `💎 <b>New Withdrawal Paid</b> 💰\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `🎉 <b>Withdrawal Successfully Processed!</b>\n\n` +
-        `Congratulations <b>${esc(uname)}</b>! Your withdrawal has been successfully processed.\n\n` +
-        `📊 <b>TRANSACTION DETAILS</b>\n\n` +
-        `👤 User ID: <b>${esc(maskUserId(userId))}</b>\n` +
-        `💰 Currency: <b>$${COIN}</b>\n` +
-        `💵 Amount: <b>${fmtD(amount)} $${COIN}</b>\n` +
-        `✅ Status: <b>Completed</b>\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `🏦 <b>WALLET INFORMATION</b>\n\n` +
-        `Receiver: <code>${esc(address)}</code>\n` +
-        (txHash ? `🧾 Tx: <a href="https://bscscan.com/tx/${esc(txHash)}">View on BscScan</a>\n` : '') +
-        `\n━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `🚀 <b>Keep Completing Tasks &amp; Growing Your Rewards!</b>\n\n` +
-        `💎 EARN MORE • WITHDRAW MORE`;
+// ---------- BSC VERIFY (manual payment, koi private key nahi) ----------
+const RPC_URL = process.env.BSC_RPC_URL || 'https://bsc-dataseed.binance.org';
+const MIN_CONF = Number(process.env.MIN_CONFIRMATIONS) || 12;
+const PAY_FROM = String(process.env.PAY_FROM_WALLET || '').trim().toLowerCase();
+const txUrl = h => 'https://bscscan.com/tx/' + h;
+async function rpc(method, params = []) {
+    const r = await fetch(RPC_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(10000) });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error.message);
+    return d.result;
+}
+const TOKEN = '0xc748673057861a797275cd8a068abb95a902e8de'; // BabyDoge (BSC), 9 decimals
+const FEE_PCT = Number(process.env.TOKEN_FEE_PCT ?? 10); // token transfer fee ki riayat
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const Payout = mongoose.model('Payout', new mongoose.Schema({
+    reqId: { type: String, unique: true }, tx: { type: String, unique: true },
+    userId: String, username: String, amount: Number, address: String,
+    notified: { type: Boolean, default: false }, verifiedAt: Number, approvedBy: String
+}));
+async function verifyTx(reqId, hash) {
+    const checks = [];
+    const check = (ok, name) => { checks.push((ok ? '✅ ' : '❌ ') + name); return ok; };
+    const done = () => ({ ok: checks.every(c => c.startsWith('✅')), checks });
+    const w = await PendingRequest.findOne({ reqId: String(reqId) });
+    if (!check(!!w, 'Pending request') || !check(/^0x[0-9a-f]{64}$/.test(hash), 'TXID format')) return done();
+    if (!check(!(await Payout.exists({ tx: hash })), 'TXID pehle use nahi hui')) return done();
+    try {
+        if (!check(Number(await rpc('eth_chainId')) === 56, 'BNB Smart Chain (56)')) return done();
+        const rc = await rpc('eth_getTransactionReceipt', [hash]);
+        if (!check(!!rc, 'Transaction mil gayi')) return done();
+        check(rc.status === '0x1', 'Transaction successful');
+        const addr = t => '0x' + String(t).slice(-40).toLowerCase();
+        const logs = rc.logs.filter(l => l.address.toLowerCase() === TOKEN && l.topics[0] === TRANSFER &&
+            addr(l.topics[2]) === w.address.toLowerCase() && (!PAY_FROM || addr(l.topics[1]) === PAY_FROM));
+        check(logs.length > 0, 'BabyDoge transfer, receiver' + (PAY_FROM ? ' aur sender' : '') + ' sahi');
+        const got = logs.reduce((t, l) => t + BigInt(l.data), 0n);
+        const need = BigInt(w.amount) * 1000n; // micro -> 9 decimals
+        check(got >= need * BigInt(Math.round((100 - FEE_PCT) * 100)) / 10000n, `Amount ${fmtD(w.amount)} (mila ${fmtD(Number(got / 1000n))})`);
+        const [latest, block] = await Promise.all([rpc('eth_blockNumber'), rpc('eth_getBlockByNumber', [rc.blockNumber, false])]);
+        const conf = Number(latest) - Number(rc.blockNumber) + 1;
+        check(conf >= MIN_CONF, `Confirmations ${conf}/${MIN_CONF}`);
+        check(Number(block.timestamp) * 1000 >= w._id.getTimestamp().getTime() - 60000, 'Payment request ke baad ki hai');
+    } catch (e) { check(false, 'RPC error, dobara try karo: ' + e.message); }
+    return done();
 }
 
-async function sendPaymentProof(data) {
-    const text = paymentProofText(data);
-    if (PROOF_IMG) {
-        const r = await tg('sendPhoto', { chat_id: PAYMENT_CHANNEL, photo: PROOF_IMG, caption: text.slice(0, 1024), parse_mode: 'HTML', reply_markup: PROOF_BUTTONS });
-        if (r.ok) return r;
-        console.log('Payment proof photo failed, sending text:', r.description || '');
-    }
-    return tg('sendMessage', { chat_id: PAYMENT_CHANNEL, text, parse_mode: 'HTML', reply_markup: PROOF_BUTTONS, disable_web_page_preview: true });
+// ---------- PAYMENT CARD ----------
+const CARD_LOGO_URL = process.env.CARD_LOGO_URL || WELCOME_IMG;
+let logoData = '';
+async function loadLogo() {
+    if (logoData) return logoData;
+    try {
+        const r = await fetch(CARD_LOGO_URL, { signal: AbortSignal.timeout(8000) });
+        if (r.ok) logoData = `data:${r.headers.get('content-type') || 'image/jpeg'};base64,` + Buffer.from(await r.arrayBuffer()).toString('base64');
+    } catch (e) { console.log('logo error:', e.message); }
+    return logoData;
+}
+function cardSvg(d, logo) {
+    const T = (x, y, s, size, fill = '#111', extra = '') => `<text x="${x}" y="${y}" font-family="DejaVu Sans" font-weight="bold" font-size="${size}" fill="${fill}" ${extra}>${esc(s)}</text>`;
+    const tick = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><path d="M${x - r / 2} ${y}l${r / 3} ${r / 3}l${r * .65} ${-r * .65}" fill="none" stroke="#fff" stroke-width="${r / 4.5}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const img = (x, y, s) => logo ? `<image x="${x}" y="${y}" width="${s}" height="${s}" preserveAspectRatio="xMidYMid slice" href="${logo}" xlink:href="${logo}"/>` : '';
+    const two = s => [s.slice(0, Math.ceil(s.length / 2)), s.slice(Math.ceil(s.length / 2))];
+    const rows = [['Username', d.uname], ['User ID', d.userId], ['Amount', d.amount + ' BabyDoge'], ['Coin', 'BabyDoge (BEP20)'], ['Wallet Address', d.address], ['Transaction Hash', d.tx], ['Status', '']];
+    const table = rows.map(([k, v], i) => {
+        const y = 320 + i * 100;
+        let s = (i ? `<path d="M65 ${y}H959" stroke="#ddd" stroke-width="2"/>` : '') + T(80, y + 60, k + ':', 27);
+        if (i === 4 || i === 5) s += two(String(v)).map((p, n) => T(400, y + 45 + n * 34, p, 22)).join('');
+        else if (i === 6) s += `<rect x="400" y="${y + 20}" width="200" height="62" rx="31" fill="#d5f7d9"/>` + tick(438, y + 51, 20, '#16a34a') + T(472, y + 63, 'PAID', 34, '#137a32') + tick(650, y + 51, 18, '#1d9bf0') + T(678, y + 60, 'Blockchain Verified', 22, '#1d6fb8');
+        else s += T(400, y + 62, v, 32);
+        return s;
+    }).join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1536" viewBox="0 0 1024 1536">
+<rect width="1024" height="1536" fill="#f5f5f5"/>
+<rect x="30" y="30" width="964" height="250" rx="36" fill="#111"/><path d="M880 280L994 140V244Q994 280 958 280Z" fill="#f3ba2f"/>
+${img(75, 55, 130)}${T(140, 220, 'BabyDoge', 34, '#f3ba2f', 'text-anchor="middle"')}${T(140, 252, 'SMART CHAIN', 20, '#f3ba2f', 'text-anchor="middle"')}
+<path d="M265 70V240" stroke="#f3ba2f" stroke-width="3"/>${tick(355, 155, 52, '#22b33a')}
+${T(430, 135, 'Withdrawal Payment', 40, '#fff')}${T(430, 215, 'Successful', 72, '#4ade50')}
+<rect x="45" y="310" width="934" height="720" rx="30" fill="#fff" stroke="#e0b341" stroke-width="3"/>
+<path d="M375 330V1010" stroke="#ddd" stroke-width="2"/>${table}
+<rect x="45" y="1055" width="934" height="240" rx="30" fill="#fff6df" stroke="#e0b341" stroke-width="3"/>
+${T(90, 1125, 'Blockchain Explorer', 36)}${T(934, 1125, 'BscScan', 36, '#111', 'text-anchor="end"')}
+<rect x="75" y="1165" width="874" height="100" rx="22" fill="#16902c"/>${T(512, 1227, 'View Transaction on BscScan ↗', 34, '#fff', 'text-anchor="middle"')}
+<rect x="30" y="1325" width="964" height="181" rx="36" fill="#111"/><path d="M30 1360Q250 1300 520 1325H66Z" fill="#f3ba2f"/>
+${T(80, 1420, 'BabyDoge', 38, '#f3ba2f')}${T(80, 1458, 'SMART CHAIN', 24, '#fff')}<path d="M305 1370V1470" stroke="#f3ba2f" stroke-width="3"/>
+${T(340, 1428, 'Fast • Secure • Verifiable', 28, '#fff')}${img(830, 1350, 130)}
+</svg>`;
+}
+async function renderCard(d) {
+    const { Resvg } = require('@resvg/resvg-js');
+    const fonts = [require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf')];
+    return new Resvg(cardSvg(d, await loadLogo()), { font: { fontFiles: fonts, loadSystemFonts: false, defaultFontFamily: 'DejaVu Sans' } }).render().asPng();
 }
 
-// ---------- WITHDRAW RESOLVE ----------
-async function markPaid(pr, txHash) {
-    const set = { 'withdrawals.$[w].status': 'PAID' };
-    if (txHash) set['withdrawals.$[w].tx'] = txHash;
-    const paidUser = await User.findOneAndUpdate(
-        { id: pr.userId },
-        { $set: set, $inc: { totalWithdrawn: pr.amount } },
-        { arrayFilters: [{ 'w.id': pr.reqId }], new: true }
-    );
-    sendMsg(pr.userId, `✅ Your withdrawal of <b>${fmtD(pr.amount)} ${COIN}</b> has been paid!` +
-        (txHash ? `\n🔗 <a href="https://bscscan.com/tx/${esc(txHash)}">View transaction</a>` : ''));
-
-    const uname = paidUser && paidUser.username ? paidUser.username : 'User';
-    sendPaymentProof({ uname, userId: pr.userId, amount: pr.amount, address: pr.address, txHash })
-        .then(r => { if (!r.ok) console.log('Payment channel post failed:', r.description || ''); });
+// ---------- PAYMENT GROUP POST (fail ho to har minute retry) ----------
+const posting = new Set();
+async function postProof(reqId) {
+    if (posting.has(reqId)) return;
+    posting.add(reqId);
+    try {
+        const w = await Payout.findOne({ reqId, notified: false });
+        if (!w) return;
+        const png = await renderCard({ uname: w.username, userId: w.userId, amount: fmtD(w.amount), address: w.address, tx: w.tx });
+        const f = new FormData();
+        f.append('chat_id', PAYMENT_CHANNEL);
+        const caption = '<blockquote>' + [
+            '🟢 <b>Withdrawal Successful</b>',
+            '',
+            `👤 <b>Username:</b> ${esc(w.username)}`,
+            `🆔 <b>User ID:</b> <code>${esc(w.userId)}</code>`,
+            `💰 <b>Amount:</b> ${fmtD(w.amount)} BabyDoge (BEP20)`,
+            '',
+            `💼 <b>Wallet Address:</b> <code>${esc(w.address)}</code>`,
+            '',
+            `✅ <b>PAID</b> | 🔍 <a href="${txUrl(w.tx)}">BscScan ↗</a>`,
+            '',
+            `🤖 <b>Join Bot:</b> @${BOT_USERNAME}`
+        ].join('\n') + '</blockquote>';
+        f.append('caption', caption);
+        f.append('parse_mode', 'HTML');
+        f.append('reply_markup', JSON.stringify({ inline_keyboard: [[{ text: '🔍 View Blockchain Transaction', url: txUrl(w.tx) }]] }));
+        f.append('photo', new Blob([png], { type: 'image/png' }), 'payment.png');
+        const r = await (await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, { method: 'POST', body: f, signal: AbortSignal.timeout(30000) })).json();
+        if (r.ok) await Payout.updateOne({ reqId }, { notified: true });
+        else console.log('❌ Payment post failed:', r.description);
+    } catch (e) { console.log('postProof error:', e.message); }
+    finally { posting.delete(reqId); }
 }
+setInterval(async () => {
+    if (!dbReady()) return;
+    try { for (const x of await Payout.find({ notified: false }).limit(5)) await postProof(x.reqId); }
+    catch (e) { console.log('retry error:', e.message); }
+}, 60000).unref();
 
 // ---------- CHANNEL SWEEP (sirf MANUAL: admin button se) ----------
 // FIX: pehle har 12 ghante auto chalta tha aur verified users ko mass unverify karta tha + Telegram rate limit se naye users ka verify fail hota tha.
@@ -1470,22 +1549,38 @@ async function withdrawRisk(uid, address) {
 }
 const riskCell = r => `${r.level === 'HIGH' ? '🔴' : r.level === 'MED' ? '🟡' : '🟢'} <small>${esc((r.flags || []).join(', ') || 'clean')}${r.ads24h ? ' | ads24h: ' + r.ads24h : ''}</small>`;
 
-async function resolveWithdraw(reqId, approve) {
-    const pr = await PendingRequest.findOneAndDelete({ reqId: String(reqId) });
-    if (!pr) return { ok: false, message: 'Request already handled / not found' };
-
+// approve = sirf blockchain verify hone par; reject = refund
+async function resolveWithdraw(reqId, approve, txHash) {
+    reqId = String(reqId);
+    const hash = String(txHash || '').trim().toLowerCase();
     if (approve) {
-        await markPaid({ reqId: String(reqId), userId: pr.userId, amount: pr.amount, address: pr.address }, null);
-    } else {
-        await User.updateOne(
-            { id: pr.userId },
-            { $set: { 'withdrawals.$[w].status': 'DECLINED' }, $inc: { balance: pr.amount } },
-            { arrayFilters: [{ 'w.id': String(reqId) }] }
-        );
-        sendMsg(pr.userId, `❌ Your withdrawal of <b>${fmtD(pr.amount)} ${COIN}</b> was declined and the amount was refunded.`);
+        const v = await verifyTx(reqId, hash);
+        if (!v.ok) return { ok: false, message: 'Verify fail:\n' + v.checks.join('\n') };
+        const p = await PendingRequest.findOne({ reqId });
+        const u = await User.findOne({ id: p.userId });
+        try { await Payout.create({ reqId, tx: hash, userId: p.userId, username: (u && u.username) || 'User', amount: p.amount, address: p.address, verifiedAt: Date.now(), approvedBy: String(ADMIN_USERNAME) }); }
+        catch (e) { if (e.code === 11000) return { ok: false, message: 'Ye TXID ya request pehle use ho chuki hai' }; throw e; }
     }
+    const pr = await PendingRequest.findOneAndDelete({ reqId });
+    if (!pr) { if (approve) await Payout.deleteOne({ reqId }); return { ok: false, message: 'Request already handled / not found' }; }
+    await User.updateOne(
+        { id: pr.userId },
+        approve
+            ? { $set: { 'withdrawals.$[w].status': 'PAID', 'withdrawals.$[w].tx': hash }, $inc: { totalWithdrawn: pr.amount } }
+            : { $set: { 'withdrawals.$[w].status': 'DECLINED' }, $inc: { balance: pr.amount } },
+        { arrayFilters: [{ 'w.id': reqId }] }
+    );
+    sendMsg(pr.userId, approve
+        ? `✅ Your withdrawal of <b>${fmtD(pr.amount)} ${COIN}</b> has been paid!\n🔗 <a href="${txUrl(hash)}">View transaction</a>`
+        : `❌ Your withdrawal of <b>${fmtD(pr.amount)} ${COIN}</b> was declined and the amount was refunded.`);
+    if (approve) postProof(reqId);
     return { ok: true, pr };
 }
+
+app.post('/admin/verify-tx', checkAdmin, wrap(async (req, res) => {
+    const v = await verifyTx(req.body.reqId, String(req.body.txHash || '').trim().toLowerCase());
+    res.json({ ok: v.ok, message: v.checks.join('\n') });
+}));
 
 // ---------- TELEGRAM WEBHOOK ----------
 app.post('/api/webhook', async (req, res) => {
@@ -1561,6 +1656,7 @@ app.post('/api/webhook', async (req, res) => {
             if (chatId !== ADMIN_ID) return tg('answerCallbackQuery', { callback_query_id: q.id, text: 'Unauthorized!' });
 
             const approve = m[1] === 'approve';
+            if (approve) return tg('answerCallbackQuery', { callback_query_id: q.id, text: 'Admin panel me TXID daal kar verify aur approve karo.', show_alert: true });
             const r = await resolveWithdraw(m[2], approve);
             if (!r.ok) return tg('answerCallbackQuery', { callback_query_id: q.id, text: String(r.message || 'Already handled!').slice(0, 190), show_alert: true });
 
@@ -1738,7 +1834,7 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
     const nameOf = new Map(pNames.map(x => [x.id, x.username]));
     const reqRows = pending.map((r, i) => `<tr><td><b>${esc(nameOf.get(r.userId) || 'User')}</b><br><code>${esc(r.userId)}</code></td><td><b>${fmtD(r.amount)} ${COIN}</b></td><td>${pStats[i].refs}</td><td>${pStats[i].ads}</td><td>${fmtD(pStats[i].totalWithdrawn)} (${pStats[i].paidCount})</td><td><code>${esc(r.address)}</code></td>
 <td>${riskCell(pRisk[i])}</td>
-<td><button class="b g" data-act="req" data-do="approve" data-id="${esc(r.reqId)}">Approve</button> <button class="b r" data-act="req" data-do="reject" data-id="${esc(r.reqId)}">Reject</button> <button class="b r" data-act="blk" data-uid="${esc(r.userId)}">Block</button></td></tr>`).join('');
+<td><input id="tx_${esc(r.reqId)}" placeholder="TXID 0x..." style="min-width:180px;margin-bottom:6px"><button class="b" data-act="verify" data-id="${esc(r.reqId)}">🔍 Verify</button> <button class="b g" data-act="req" data-do="approve" data-id="${esc(r.reqId)}">Approve</button> <button class="b r" data-act="req" data-do="reject" data-id="${esc(r.reqId)}">Reject</button> <button class="b r" data-act="blk" data-uid="${esc(r.userId)}">Block</button></td></tr>`).join('');
 
     let userBox = '';
     if (found) {
@@ -1799,14 +1895,16 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 </table>
 <p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus, AdsGram ads aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
 <div class="card"><h3>🧹 Channel Sweep (manual)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:8px">Auto sweep band hai (isse verified count achanak nahi girta). Is button se jab chaho sab verified users ko channel ke liye live check kar sakte ho; jo channel chhod chuke honge wo unverify honge.</p><p style="font-size:12px;margin-bottom:10px">${sweepText()}</p><button class="b g" style="width:100%" data-act="sweep">Re-check all verified users now</button></div>
-<div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<p style="font-size:12px;margin-bottom:8px">🔴 High risk: <b>${riskHigh}</b> &nbsp; 🟡 Medium: <b>${riskMed}</b> &nbsp; 🟢 Low: <b>${pending.length - riskHigh - riskMed}</b></p><button class="b g" style="width:100%;margin-bottom:8px" data-act="apprall">✅ Approve ALL pending (${pending.length})</button><button class="b g" style="width:100%;margin-bottom:8px;background:#0e9f6e" data-act="apprsafe">✅ Approve all EXCEPT 🔴 High-risk</button>${riskHigh ? `<button class="b r" style="width:100%;margin-bottom:10px" data-act="rejhigh">Reject all 🔴 High-risk requests (balance refund)</button>` : ''}<table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Risk</th><th>Action</th></tr>${reqRows}</table>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
+<div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<p style="font-size:12px;margin-bottom:8px">🔴 High risk: <b>${riskHigh}</b> &nbsp; 🟡 Medium: <b>${riskMed}</b> &nbsp; 🟢 Low: <b>${pending.length - riskHigh - riskMed}</b></p>${riskHigh ? `<button class="b r" style="width:100%;margin-bottom:10px" data-act="rejhigh">Reject all 🔴 High-risk requests (balance refund)</button>` : ''}<div style="overflow-x:auto"><table><tr><th>User ID</th><th>Amount</th><th>Verified Refs</th><th>Ads</th><th>Total Withdrawn (paid #)</th><th>Wallet (BEP-20)</th><th>Risk</th><th>Action</th></tr>${reqRows}</table></div>` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
 <div class="card"><h3>🛠 Referral Repair</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Missed referrals (user verified but referrer got no bonus) ko ek click me theek karo.</p><button class="b g" style="width:100%" data-act="rep">Repair All Referrals</button></div>
 <div class="card"><h3>📢 Broadcast</h3><input id="bcimg" placeholder="🖼 Image link (optional) - direct link jaise https://i.ibb.co/xxxx/pic.jpg" style="width:100%;margin-bottom:10px"><textarea id="bc" rows="3" placeholder="Message / description to all users..."></textarea><button class="b" style="margin-top:10px;width:100%" data-act="bc">Send Broadcast</button></div>
 <script>
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();alert(d.message||'Done');return d}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;let d;
-if(a==='req')d=await post('/admin/action',{reqId:b.dataset.id,action:b.dataset.do});
+const h=document.getElementById('tx_'+b.dataset.id);
+if(a==='verify'){await post('/admin/verify-tx',{reqId:b.dataset.id,txHash:h.value});return}
+if(a==='req'){d=await post('/admin/action',{reqId:b.dataset.id,action:b.dataset.do,txHash:h?h.value:''});if(!d.ok)return}
 else if(a==='bal'){const amount=document.getElementById('amt').value;if(!amount)return alert('Enter amount');d=await post('/admin/balance',{userId:b.dataset.uid,amount,action:b.dataset.do})}
 else if(a==='ban')d=await post('/admin/ban',{userId:b.dataset.uid,action:b.dataset.do});
 else if(a==='sec'){d=await post('/admin/security/action',{userId:b.dataset.uid,action:b.dataset.do})}
@@ -1815,8 +1913,6 @@ else if(a==='dev'){if(!confirm('Reset device lock for this user?'))return;d=awai
 else if(a==='wal'){if(!confirm('Unlink wallet for this user?'))return;d=await post('/admin/resetwallet',{userId:b.dataset.uid})}
 else if(a==='rep'){if(!confirm('Repair all missed referrals?'))return;d=await post('/admin/repairrefs',{})}
 else if(a==='sweep'){if(!confirm('Sab verified users ko channel ke liye live check karna hai? (kuch minute lagte hain)'))return;d=await post('/admin/sweep',{})}
-else if(a==='apprall'){if(!confirm('PENDING SAB requests Approve (PAID) ho jayengi. Pehle payment bhej chuke ho? Continue?'))return;d=await post('/admin/approveall',{skipHigh:false})}
-else if(a==='apprsafe'){if(!confirm('High-risk ko chhor kar baqi sab Approve (PAID). Pehle payment bhej chuke ho? Continue?'))return;d=await post('/admin/approveall',{skipHigh:true})}
 else if(a==='rejhigh'){if(!confirm('Reject ALL high-risk requests? (balance wapas user ko mil jayega)'))return;d=await post('/admin/rejecthigh',{})}
 else if(a==='cref'){d=await post('/admin/creditref',{userId:b.dataset.uid})}
 else if(a==='allowdev'){if(!confirm('Allow this user (skip fingerprint/IP matching)?'))return;d=await post('/admin/allowdevice',{userId:b.dataset.uid})}
@@ -1827,9 +1923,9 @@ if(a!=='msg'&&a!=='bc')location.reload()});
 }));
 
 app.post('/admin/action', checkAdmin, wrap(async (req, res) => {
-    const { reqId, action } = req.body;
+    const { reqId, action, txHash } = req.body;
     if (!['approve', 'reject'].includes(action)) return res.json({ ok: false, message: 'Invalid action' });
-    const r = await resolveWithdraw(reqId, action === 'approve');
+    const r = await resolveWithdraw(reqId, action === 'approve', txHash);
     if (!r.ok) return res.json({ ok: false, message: r.message });
     res.json({ ok: true, message: `Request ${action}d!` });
 }));
@@ -1839,32 +1935,6 @@ app.post('/admin/sweep', checkAdmin, wrap(async (req, res) => {
     if (sweepState.running) return res.json({ ok: false, message: `Sweep already running: ${sweepState.done}/${sweepState.total}` });
     sweepChannels();
     res.json({ ok: true, message: 'Sweep shuru ho gaya. Kuch minute baad dashboard refresh karo.' });
-}));
-
-app.post('/admin/approveall', checkAdmin, wrap(async (req, res) => {
-    if (approveAllRunning) return res.json({ ok: false, message: 'Approve-all pehle se chal raha hai. Thora wait karo.' });
-    const skipHigh = !!req.body.skipHigh;
-    const list = await PendingRequest.find({}).sort({ _id: 1 }).lean();
-    if (!list.length) return res.json({ ok: false, message: 'No pending requests.' });
-    approveAllRunning = true;
-    res.json({ ok: true, message: `Approving ${list.length} request(s) in background${skipHigh ? ' (high-risk skip)' : ''}. 1-2 minute baad page refresh karo.` });
-    (async () => {
-        let n = 0, skipped = 0;
-        try {
-            for (const p of list) {
-                if (skipHigh) {
-                    const rk = await withdrawRisk(p.userId, p.address).catch(() => ({ level: 'LOW' }));
-                    if (rk.level === 'HIGH') { skipped++; continue; }
-                }
-                try { const r = await resolveWithdraw(p.reqId, true); if (r.ok) n++; }
-                catch (e) { console.log('approveall error', p.reqId, e.message); }
-                await sleep(3200);
-            }
-        } finally {
-            approveAllRunning = false;
-            console.log(`✅ Approve-all done: ${n} approved, ${skipped} skipped`);
-        }
-    })();
 }));
 
 app.post('/admin/rejecthigh', checkAdmin, wrap(async (req, res) => {
