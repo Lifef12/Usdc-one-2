@@ -549,11 +549,7 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
     </div>
     <div class="daily"><span>Today's earnings</span><b><span id="day-earned" style="color:var(--ink)">0</span> / <span id="rw-daymax">1000000</span> BabyDoge</b></div>
 
-    <div class="bento">
-      <div class="tile t-daily"><div class="tile-ic"><i class="fa-solid fa-calendar-day"></i></div><b id="rw-day">1M</b><span>per day</span></div>
-      <div class="tile t-refer"><div class="tile-ic"><i class="fa-solid fa-user-plus"></i></div><b id="rw-ref">7M</b><span>per friend</span></div>
-      <div class="tile t-wd"><div class="tile-ic"><i class="fa-solid fa-arrow-up-from-bracket"></i></div><b id="tile-minwd">60M</b><span>min cash out</span></div>
-    </div>
+    <button class="btn" style="background:#6d28d9;color:#fff;font-size:19px;padding:18px" onclick="openAds('xad')"><i class="fa-solid fa-circle-play"></i> Watch Ad</button>
     <div class="quick">
       <button class="btn btn-green" onclick="switchTab('tasks')"><i class="fa-solid fa-gift"></i> Free BabyDoge</button>
       <button class="btn btn-green" onclick="switchTab('withdraw')"><i class="fa-solid fa-wallet"></i> Withdraw</button>
@@ -2075,6 +2071,118 @@ async function xadWatch(i) {
 
 // App start (sab functions aur constants ke baad)
 startApp();
+</script>
+<!-- ===== UPDATE: AdsGram, menu, wallet ===== -->
+<script>
+(function () {
+const ADSGRAM_BLOCK = '66962';
+const PROOF_URL = 'https://t.me/paymentchanneluta';
+
+const sdk = document.createElement('script');
+sdk.src = 'https://sad.adsgram.ai/js/sad.min.js';
+document.head.appendChild(sdk);
+const font = document.createElement('link');
+font.rel = 'stylesheet';
+font.href = 'https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap';
+document.head.appendChild(font);
+
+const css = document.createElement('style');
+css.textContent = `
+.app{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:999999;display:flex;justify-content:center;padding:0 8px calc(14px + env(safe-area-inset-bottom));font-family:Nunito,sans-serif;pointer-events:none}
+.dock nav{pointer-events:auto;width:100%;max-width:532px;display:grid;grid-template-columns:repeat(5,1fr);align-items:end;height:92px;padding:0 4px 10px;border-radius:30px;background:linear-gradient(#fff,#f1edff);box-shadow:0 8px 0 #b9aeea,0 14px 28px rgba(60,30,140,.3)}
+.dk{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:6px;font:800 12px Nunito,sans-serif;color:#958ac4;cursor:pointer}
+.dk i{font-size:23px}
+.dk.active{color:#e2a100}
+.dk.active i{filter:drop-shadow(0 3px 0 #b06f08)}
+.dk.mid{color:#5b30d9}
+.dk.mid span.orb{width:72px;height:72px;margin-top:-30px;border-radius:50%;padding:5px;background:linear-gradient(#9b73ff,#6436e8);border:4px solid #fff;box-shadow:0 8px 0 #2e1579,0 12px 20px rgba(60,30,140,.4)}
+.dk.mid img{width:100%;height:100%;border-radius:50%;object-fit:cover;background:#000;display:block}
+.dk:active{transform:translateY(3px)}
+#tab-withdraw{font-family:Nunito,sans-serif}
+#tab-withdraw input,#tab-withdraw button{font-family:Nunito,sans-serif}
+#tab-withdraw .card{border:0;border-radius:30px;background:linear-gradient(#fff,#f6f3ff);box-shadow:0 8px 0 #cfc6f5,0 16px 26px rgba(60,30,140,.18);padding:20px}
+#tab-withdraw .wd-hero{background:linear-gradient(#3a1a9e,#2b1273);border:2px solid #7a4dff;box-shadow:0 9px 0 #1c0a55,0 16px 28px rgba(40,15,110,.4);color:#fff;text-align:center}
+.wd-coin{width:86px;height:86px;border-radius:50%;border:4px solid #fff;box-shadow:0 5px 0 #8a5200;object-fit:cover;margin-bottom:10px}
+#tab-withdraw .wd-bal{font-size:34px;font-weight:900;text-shadow:0 4px 0 #160744;word-break:break-all}
+#tab-withdraw .card-label{display:none}
+#tab-withdraw .card:last-child .card-label{display:block;font-size:18px;color:#2b1273;text-transform:none}
+.proof{width:100%;margin-top:16px;padding:15px;border:0;border-radius:22px;background:linear-gradient(#fff,#efeaff);color:#5b30d9;font-weight:900;font-size:16px;box-shadow:0 7px 0 #b9aeea;cursor:pointer}
+#tab-withdraw .wd-title{color:#2b1273;font-size:22px;font-weight:900}
+#tab-withdraw .wd-net{color:#6d639f}
+#tab-withdraw .wd-notice{border:0;color:#6d639f}
+#tab-withdraw .wd-input,#tab-withdraw .manual-box input{border:3px solid #d8d0ff;border-radius:22px;background:#fff;box-shadow:inset 0 3px 8px rgba(90,60,200,.08)}
+#tab-withdraw .wd-input{padding:4px 6px 8px 14px}
+#tab-withdraw .wd-input i{color:#958ac4}
+#tab-withdraw .manual-box input{padding:17px}
+#tab-withdraw .max-btn{border:0;border-radius:16px;padding:12px 18px;color:#4a2a00;background:linear-gradient(#ffdd63,#ffae24);box-shadow:0 5px 0 #c98a00}
+#tab-withdraw #wd-btn{border:0;border-radius:24px;padding:18px;color:#fff;font-weight:900;font-size:18px;background:linear-gradient(#55e98a,#20b956);box-shadow:0 8px 0 #168c41,0 14px 20px rgba(20,140,65,.3)}
+`;
+document.head.appendChild(css);
+
+/* bottom menu */
+document.querySelector('.bottom-nav').remove();
+const item = (t, icon, label) => '<button class="dk" id="nav-' + t + '" onclick="switchTab(\'' + t + '\')"><i class="fa-solid ' + icon + '"></i>' + label + '</button>';
+document.body.insertAdjacentHTML('beforeend', '<div class="dock"><nav>' +
+  item('home', 'fa-house', 'Home') + item('tasks', 'fa-square-check', 'Tasks') +
+  '<button class="dk mid" id="nav-ads" onclick="openAds(\'xad\')"><span class="orb"><img src="' + AX_LOGO + '" alt=""></span>Ads</button>' +
+  item('earn', 'fa-user-group', 'Friends') + item('withdraw', 'fa-wallet', 'Wallet') + '</nav></div>');
+
+window.switchTab = function (t) {
+  document.querySelectorAll('.tab-content, .dk').forEach(e => e.classList.remove('active'));
+  $id('tab-' + t).classList.add('active');
+  const n = $id('nav-' + t); if (n) n.classList.add('active');
+  window.scrollTo(0, 0);
+  if (t === 'earn' || t === 'withdraw') refreshMe();
+  if (t === 'contest') loadContest();
+  autoAd();
+};
+const cur = document.querySelector('.tab-content.active');
+if (cur) { const n = $id('nav-' + cur.id.slice(4)); if (n) n.classList.add('active'); }
+
+/* contest button on home (menu has 5 buttons) */
+document.querySelector('.xad-extra').insertAdjacentHTML('afterend',
+  '<button class="btn btn-green" onclick="switchTab(\'contest\')"><i class="fa-solid fa-trophy"></i> Weekly Contest</button>');
+
+/* wallet page */
+const hero = document.querySelector('#tab-withdraw .wd-hero');
+hero.insertAdjacentHTML('afterbegin', '<img class="wd-coin" src="' + AX_LOGO + '" alt="">');
+hero.insertAdjacentHTML('beforeend', '<button class="proof" id="proof-btn">🛡️ Payout proof</button>');
+$id('proof-btn').onclick = () => openLink(PROOF_URL);
+const wdLabel = () => { $id('wd-btn').innerText = '↓ WITHDRAW'; };
+$id('manual-addr').addEventListener('input', wdLabel);
+wdLabel();
+
+/* High Earning ads: AdsGram */
+let ctl = null;
+window.xadWatch = async function (i) {
+  if (!S || !S.isVerified) { showVerify(); return; }
+  if (xadBusy || busy || adBusy) return;
+  if (typeof i === 'number' && i !== xadToday) return;
+  if (xadToday >= xadLimit) { showToast('Daily limit reached. Try again after 24 hours.'); return; }
+  if (!window.Adsgram) { showToast('Ad is not ready yet. Please try again shortly.'); return; }
+  xadBusy = true; renderXad();
+  try {
+    if (!ctl) ctl = window.Adsgram.init({ blockId: ADSGRAM_BLOCK });
+    const st = await api('/api/xad/start');
+    if (!st.ok) { showToast(st.error || 'Error'); return; }
+    const t0 = Date.now();
+    try {
+      const res = await ctl.show();
+      if (res && res.done === false) throw res;
+    } catch (e) { showToast('Ad not available or not completed. No reward.'); return; }
+    const wait = XAD_MIN_WATCH - (Date.now() - t0); // server needs 15s
+    if (wait > 0) await sleep(wait + 300);
+    const cl = await api('/api/xad/claim', { token: st.token });
+    if (!cl.ok) { showToast(cl.error || 'Reward could not be confirmed'); return; }
+    xadToday = Number(cl.today) || xadToday + 1;
+    xadLimit = Number(cl.limit) || xadLimit;
+    showToast('+500000 BabyDoge claimed!');
+  } finally {
+    xadBusy = false; renderXad(); refreshMe();
+  }
+};
+})();
 </script>
 </body>
 </html>
