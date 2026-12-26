@@ -2001,6 +2001,14 @@ css.textContent = `
 #tab-withdraw #wd-btn{padding:11px;font-size:16px}
 #tab-withdraw .wd-head,#tab-withdraw .wd-r{padding:6px 0}
 #tab-withdraw .ref-empty{padding:6px 0;font-size:12px}
+
+/* wallet balance card: same look as home */
+#tab-withdraw .wd-hero{display:block;text-align:left;color:var(--ink);border:2px solid var(--ink);border-radius:18px;background:linear-gradient(155deg,#ffe58a,#ffd43b 45%,#eec23a);box-shadow:0 6px 0 var(--ink),0 14px 20px -6px rgba(20,16,43,.4)}
+#tab-withdraw .wd-hero .card-label{display:block;font-family:'Bricolage Grotesque',sans-serif;font-size:12px;color:var(--ink)}
+#tab-withdraw .wd-bal{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:4px 0 8px;font-family:'Bricolage Grotesque',sans-serif;font-size:30px;font-weight:800;line-height:1.1;text-shadow:0 2px 0 rgba(255,255,255,.55),0 4px 0 rgba(20,16,43,.18)}
+#tab-withdraw .wd-coin{width:30px;height:30px;margin:0;border:2px solid var(--ink);box-shadow:none;background:#fff}
+#tab-withdraw .wd-unit{font-size:14px;text-transform:none;letter-spacing:0}
+#tab-withdraw .proof{width:auto;margin:0;padding:6px 16px;border:2px solid var(--ink);border-radius:99px;background:#fff;color:var(--ink);font-family:'Bricolage Grotesque',sans-serif;font-size:13px;font-weight:800;box-shadow:0 4px 0 var(--ink)}
 `;
 document.head.appendChild(css);
 
@@ -2025,7 +2033,10 @@ if (cur) { const n = $id('nav-' + cur.id.slice(4)); if (n) n.classList.add('acti
 
 /* wallet page */
 const hero = document.querySelector('#tab-withdraw .wd-hero');
-hero.insertAdjacentHTML('afterbegin', '<img class="wd-coin" src="' + AX_LOGO + '" alt="">');
+const bal = hero.querySelector('.wd-bal'), unit = hero.querySelector('.wd-unit');
+bal.insertAdjacentHTML('afterbegin', '<img class="wd-coin" src="' + AX_LOGO + '" alt="">');
+bal.appendChild(unit);
+hero.querySelector('.card-label').textContent = 'TOTAL BALANCE';
 hero.insertAdjacentHTML('beforeend', '<button class="proof" id="proof-btn">🛡️ Payout proof</button>');
 $id('proof-btn').onclick = () => openLink(PROOF_URL);
 const wdLabel = () => { $id('wd-btn').innerText = '↓ WITHDRAW'; };
