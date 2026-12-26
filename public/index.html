@@ -601,7 +601,7 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <div class="wd-title">Withdraw BabyDoge</div>
       <div class="wd-net" id="wd-net-txt">Network: BNB Smart Chain (BEP20) · Minimum 60M BabyDoge</div>
 
-      <div class="wd-notice">Enter your Baby Doge BEP20 wallet address (Trust Wallet or any supported exchange wallet). You can use a different wallet each time.</div>
+      <div class="wd-notice">Enter your Baby Doge BEP20 wallet address</div>
 
       <div class="wd-input"><i class="fa-solid fa-coins"></i><input type="number" id="withdraw-amount" placeholder="Amount (min 60,000,000)" min="60000000" step="1" inputmode="decimal"><button type="button" class="max-btn" onclick="setMaxWithdraw()">MAX</button></div>
       <div class="manual-box">
@@ -1925,7 +1925,7 @@ startApp();
 <script>
 (function () {
 const ADSGRAM_BLOCK = '66962';
-const PROOF_URL = 'https://t.me/paymentchanneluta';
+const PROOF_URL = 'https://t.me/cryptotech16';
 
 const sdk = document.createElement('script');
 sdk.src = 'https://sad.adsgram.ai/js/sad.min.js';
@@ -1966,6 +1966,41 @@ css.textContent = `
 #tab-withdraw .manual-box input{padding:17px}
 #tab-withdraw .max-btn{border:0;border-radius:16px;padding:12px 18px;color:#4a2a00;background:linear-gradient(#ffdd63,#ffae24);box-shadow:0 5px 0 #c98a00}
 #tab-withdraw #wd-btn{border:0;border-radius:24px;padding:18px;color:#fff;font-weight:900;font-size:18px;background:linear-gradient(#55e98a,#20b956);box-shadow:0 8px 0 #168c41,0 14px 20px rgba(20,140,65,.3)}
+
+/* compact home */
+.app{padding-top:8px;padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+.top{margin-bottom:8px}.logo img{width:36px;height:36px}
+#tab-home.active,#tab-withdraw.active{gap:9px}
+#tab-home .hero{padding:9px 14px}
+#tab-home .hero .big{font-size:30px;margin:2px 0 5px}
+#tab-home .live-pill{padding:3px 10px}
+#tab-home .tod{padding:2px 10px;font-size:13px}
+#tab-home .stage{flex:none;padding:10px 14px}
+#tab-home .core{width:min(36vw,136px);margin:0 auto 12px}
+#tab-home .coin{padding:5px}
+#tab-home .tl-top b{font-size:16px}
+#tab-home .pips{height:12px;margin:4px 0}
+#tab-home .tl-sub{font-size:11px}
+#tab-home .rounds{margin-top:6px}#tab-home .rounds b{height:11px}
+#tab-home .btn{padding:9px 8px;font-size:14px!important}
+/* compact wallet */
+#tab-withdraw .title-header{display:none}
+#tab-withdraw .card{padding:12px 14px;border-radius:22px}
+#tab-withdraw .wd-hero{display:grid;grid-template-columns:auto 1fr;column-gap:12px;align-items:center}
+#tab-withdraw .wd-coin{grid-row:span 2;width:54px;height:54px;margin:0}
+#tab-withdraw .wd-bal{font-size:26px;margin:0}
+#tab-withdraw .proof{grid-column:1/-1;margin-top:10px;padding:9px;font-size:14px}
+#tab-withdraw .wd-title{font-size:18px;margin-bottom:2px}
+#tab-withdraw .wd-net{font-size:11px;margin-bottom:4px}
+#tab-withdraw .wd-notice{font-size:12px;padding:5px 8px;margin-bottom:6px}
+#tab-withdraw .wd-input{margin:0 0 8px;padding:2px 4px 6px 12px}
+#tab-withdraw .wd-input input{padding:8px 4px}
+#tab-withdraw .max-btn{padding:7px 14px}
+#tab-withdraw .manual-box{margin:0 0 8px}
+#tab-withdraw .manual-box input{padding:10px 14px}
+#tab-withdraw #wd-btn{padding:11px;font-size:16px}
+#tab-withdraw .wd-head,#tab-withdraw .wd-r{padding:6px 0}
+#tab-withdraw .ref-empty{padding:6px 0;font-size:12px}
 `;
 document.head.appendChild(css);
 
