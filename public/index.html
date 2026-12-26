@@ -553,7 +553,7 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
     <div id="panel-xad">
       <div class="card xad-card">
         <div class="xad-head"><span class="xad-tag">🔥 HIGH EARNING ADS</span><b class="xad-pill" id="xad-count">0 / 20</b></div>
-        <div class="tm"><b>High Earning Video Ads</b><span class="rw-xad">+500000 BabyDoge per ad</span>
+        <div class="tm"><b>High Earning Video Ads</b><span class="rw-xad">+300000 BabyDoge per ad</span>
         <small>Watch each ad for the full 15 seconds to earn your reward. Daily limit is 20 ads. The limit resets 24 hours after your first ad.</small></div>
       </div>
       <div class="ad-list" id="xad-list"></div>
@@ -1831,7 +1831,7 @@ async function requestWithdraw() {
 
 /* =====================================================
    HIGH EARNING ADS (Monetag ad, alag reward + alag limit)
-   - 500,000 BabyDoge per ad, 20 ads / 24 ghante
+   - 300,000 BabyDoge per ad, 20 ads / 24 ghante
    - Server par start + claim (15s poora watch) enforce hota hai
    ===================================================== */
 const XAD_MIN_WATCH = 15000;
@@ -1847,7 +1847,7 @@ function xadBuild() {
             '<div class="ad-art"><i class="fa-solid fa-clapperboard"></i><img src="' + AX_LOGO + '" alt=""></div>' +
             '<div class="ad-div"></div>' +
             '<div class="ad-body"><b>High Earning Ad #' + (i + 1) + '</b>' +
-            '<span class="ad-pill"><i class="fa-solid fa-circle-check"></i><em>+500000 BabyDoge</em></span>' +
+            '<span class="ad-pill"><i class="fa-solid fa-circle-check"></i><em>+300000 BabyDoge</em></span>' +
             '<small id="xadh-' + i + '"></small></div>' +
             '<button class="ad-btn" id="xadb-' + i + '" onclick="xadWatch(' + i + ')">Watch</button></div>';
     }
@@ -1908,7 +1908,7 @@ async function xadWatch(i) {
 
         const cl = await api('/api/xad/claim', { token: st.token });
         if (!cl.ok) { showToast(cl.error || 'Reward could not be confirmed'); return; }
-        showToast('+500000 BabyDoge claimed!');
+        showToast('+300000 BabyDoge claimed!');
         xadToday = Number(cl.today) || xadToday + 1;
         xadLimit = Number(cl.limit) || xadLimit;
         refreshMe();
@@ -2060,14 +2060,14 @@ window.xadWatch = async function (i) {
     try {
       const res = await ctl.show();
       if (res && res.done === false) throw res;
-    } catch (e) { showToast('Ad not available or not completed. No reward.'); return; }
+    } catch (e) { showToast('No reward. AdsGram: ' + ((e && e.description) || 'ad not completed')); return; }
     const wait = XAD_MIN_WATCH - (Date.now() - t0); // server needs 15s
     if (wait > 0) await sleep(wait + 300);
     const cl = await api('/api/xad/claim', { token: st.token });
     if (!cl.ok) { showToast(cl.error || 'Reward could not be confirmed'); return; }
     xadToday = Number(cl.today) || xadToday + 1;
     xadLimit = Number(cl.limit) || xadLimit;
-    showToast('+500000 BabyDoge claimed!');
+    showToast('+300000 BabyDoge claimed!');
   } finally {
     xadBusy = false; renderXad(); refreshMe();
   }
