@@ -520,6 +520,11 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
   <!-- ================= TASKS TAB (sirf 2 Telegram + 2 YouTube) ================= -->
   <section id="tab-tasks" class="tab-content">
     <div class="title-header">Tasks</div>
+    <div class="seg">
+      <button class="on" id="seg-social" onclick="taskSeg('social')">Social Tasks</button>
+      <button id="seg-bounty" onclick="taskSeg('bounty')">Bounty Reward</button>
+    </div>
+    <div id="tk-social" style="display:flex;flex-direction:column;gap:12px">
     <p class="sub">Complete social tasks and earn <b class="rw-task-n">5M BabyDoge</b> each.</p>
     <div class="card">
       <!-- Task: Join Telegram (1st task - Payment Channel) -->
@@ -538,6 +543,16 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
       <div class="task"><div class="ti yt"><i class="fa-brands fa-youtube"></i></div>
         <div class="tm"><b>YouTube 2</b><span class="rw-task">+5M BabyDoge</span><small>Subscribe, submit your task &amp; claim your reward!</small></div>
         <button class="btn btn-green" id="task-yt2-btn" onclick="handleYT('yt2','https://youtube.com/@noor-e-eman-j4x?si=c2J3wV8q8aTyg1GF')">Open</button></div>
+    </div>
+  </div>
+    <div id="tk-bounty" style="display:none">
+      <div class="card">
+        <div class="wd-title">Bounty Reward Task</div>
+        <p class="sub">✈️ Post about BabyDoge TapFi in your public Telegram channel and send us the post link.<br>• Your channel needs at least <b>1,000 subscribers</b><br>• Reward: <b>5M to 50M BabyDoge</b> after admin review</p>
+        <div class="trx-input-wrapper"><input type="url" id="bn-url" placeholder="https://t.me/yourchannel/12" autocomplete="off"></div>
+        <div style="text-align:center"><button class="btn btn-gold" id="bn-send" style="width:auto;padding:9px 22px;font-size:13px">SUBMIT POST</button></div>
+        <div id="bn-list"></div>
+      </div>
     </div>
   </section>
 
@@ -2072,6 +2087,44 @@ window.xadWatch = async function (i) {
     xadBusy = false; renderXad(); refreshMe();
   }
 };
+})();
+</script>
+<script>
+function taskSeg(k){
+  ['social','bounty'].forEach(n=>{
+    document.getElementById('seg-'+n).classList.toggle('on',n===k);
+    document.getElementById('tk-'+n).style.display=n===k?(n==='social'?'flex':'block'):'none';
+  });
+}
+(function(){
+  const $b=id=>document.getElementById(id);
+  let sending=false,last='';
+  function paint(){
+    const list=(typeof S!=='undefined'&&S&&S.bounty)||[],now=JSON.stringify(list);
+    if(now===last)return;
+    last=now;$b('bn-list').textContent='';
+    list.forEach(x=>{
+      const row=document.createElement('div'),name=document.createElement('span'),st=document.createElement('span');
+      row.style.cssText='display:flex;justify-content:space-between;gap:8px;margin-top:12px;font-size:13px;font-weight:700;word-break:break-all';
+      name.textContent=x.post;
+      st.className=x.status==='APPROVED'?'st-paid':x.status==='REJECTED'?'st-declined':'st-pending';
+      st.style.cssText='flex:none;padding:3px 9px';
+      st.textContent=x.status==='APPROVED'?'Approved +'+fmt(x.reward):x.status==='REJECTED'?'Rejected':'Pending';
+      row.append(name,st);$b('bn-list').appendChild(row);
+    });
+  }
+  $b('bn-send').addEventListener('click',async()=>{
+    const url=$b('bn-url').value.trim();
+    if(sending)return;
+    if(!S||!S.isVerified){showVerify();return}
+    if(!url){showToast('Paste your post link.');return}
+    sending=true;
+    const r=await api('/api/bounty/submit',{url:url});
+    sending=false;
+    if(!r.ok){showToast(r.error||'Error');return}
+    $b('bn-url').value='';setState(r.data);showToast('Submitted! Status: Pending');paint();
+  });
+  setInterval(paint,1000);
 })();
 </script>
 </body>
