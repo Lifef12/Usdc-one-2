@@ -521,8 +521,8 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
   <section id="tab-tasks" class="tab-content">
     <div class="title-header">Tasks</div>
     <div class="seg">
-      <button class="on" id="seg-social" onclick="taskSeg('social')">Social Tasks</button>
-      <button id="seg-bounty" onclick="taskSeg('bounty')">Bounty Reward</button>
+      <button class="on" id="seg-social" onclick="taskSeg('social')"><i class="fa-solid fa-users"></i> Social Tasks</button>
+      <button id="seg-bounty" onclick="taskSeg('bounty')"><i class="fa-solid fa-gift"></i> Bounty Reward</button>
     </div>
     <div id="tk-social" style="display:flex;flex-direction:column;gap:12px">
     <p class="sub">Complete social tasks and earn <b class="rw-task-n">5M BabyDoge</b> each.</p>
@@ -546,11 +546,26 @@ box-shadow:0 1px 0 var(--ink),0 2px 0 var(--ink),0 3px 0 var(--ink),0 4px 0 var(
     </div>
   </div>
     <div id="tk-bounty" style="display:none">
-      <div class="card">
-        <div class="wd-title">Bounty Reward Task</div>
-        <p class="sub">✈️ Post about BabyDoge TapFi in your public Telegram channel and send us the post link.<br>• Your channel needs at least <b>1,000 subscribers</b><br>• Reward: <b>5M to 50M BabyDoge</b> after admin review</p>
+      <div class="card bcard">
+        <span class="bbadge">VIDEO</span>
+        <div class="bicon" style="background:#e0455f"><i class="fa-solid fa-video"></i></div>
+        <b class="btitle">YouTube Video Creation</b>
+        <p class="bdesc">Create a video about BabyDoge TapFi and publish it on YouTube.</p>
+        <div class="breward">+50M to 2B <span>BabyDoge</span></div>
+        <div class="breq"><b>Requirements:</b> Video at least 4 minutes long and public. Channel with 1,000+ subscribers, video with 300+ views.</div>
+        <div class="trx-input-wrapper"><input type="url" id="by-url" placeholder="https://youtu.be/..." autocomplete="off"></div>
+        <button class="btn btn-gold" id="by-send" style="width:auto;padding:9px 22px;font-size:13px">SUBMIT VIDEO</button>
+        <div id="by-list"></div>
+      </div>
+      <div class="card bcard">
+        <span class="bbadge">CHANNEL</span>
+        <div class="bicon" style="background:#2f8fdd"><i class="fa-solid fa-paper-plane"></i></div>
+        <b class="btitle">Telegram Channel Post</b>
+        <p class="bdesc">Post about BabyDoge TapFi in your public Telegram channel.</p>
+        <div class="breward">+50M to 2B <span>BabyDoge</span></div>
+        <div class="breq"><b>Requirements:</b> Channel with 1,000+ subscribers.</div>
         <div class="trx-input-wrapper"><input type="url" id="bn-url" placeholder="https://t.me/yourchannel/12" autocomplete="off"></div>
-        <div style="text-align:center"><button class="btn btn-gold" id="bn-send" style="width:auto;padding:9px 22px;font-size:13px">SUBMIT POST</button></div>
+        <button class="btn btn-gold" id="bn-send" style="width:auto;padding:9px 22px;font-size:13px">SUBMIT POST</button>
         <div id="bn-list"></div>
       </div>
     </div>
@@ -2093,7 +2108,7 @@ window.xadWatch = async function (i) {
 function taskSeg(k){
   ['social','bounty'].forEach(n=>{
     document.getElementById('seg-'+n).classList.toggle('on',n===k);
-    document.getElementById('tk-'+n).style.display=n===k?(n==='social'?'flex':'block'):'none';
+    document.getElementById('tk-'+n).style.display=n===k?('flex'):'none';
   });
 }
 (function(){
@@ -2102,30 +2117,42 @@ function taskSeg(k){
   function paint(){
     const list=(typeof S!=='undefined'&&S&&S.bounty)||[],now=JSON.stringify(list);
     if(now===last)return;
-    last=now;$b('bn-list').textContent='';
+    last=now;$b('by-list').textContent='';$b('bn-list').textContent='';
     list.forEach(x=>{
-      const row=document.createElement('div'),name=document.createElement('span'),st=document.createElement('span');
-      row.style.cssText='display:flex;justify-content:space-between;gap:8px;margin-top:12px;font-size:13px;font-weight:700;word-break:break-all';
-      name.textContent=x.post;
+      const yt=x.post.startsWith('yt:'),row=document.createElement('div'),name=document.createElement('span'),st=document.createElement('span');
+      row.className='brow';
+      name.textContent=yt?x.post.slice(3):x.post;
       st.className=x.status==='APPROVED'?'st-paid':x.status==='REJECTED'?'st-declined':'st-pending';
       st.style.cssText='flex:none;padding:3px 9px';
       st.textContent=x.status==='APPROVED'?'Approved +'+fmt(x.reward):x.status==='REJECTED'?'Rejected':'Pending';
-      row.append(name,st);$b('bn-list').appendChild(row);
+      row.append(name,st);$b(yt?'by-list':'bn-list').appendChild(row);
     });
   }
-  $b('bn-send').addEventListener('click',async()=>{
-    const url=$b('bn-url').value.trim();
+  ['by','bn'].forEach(k=>$b(k+'-send').addEventListener('click',async()=>{
+    const url=$b(k+'-url').value.trim();
     if(sending)return;
     if(!S||!S.isVerified){showVerify();return}
-    if(!url){showToast('Paste your post link.');return}
+    if(!url){showToast('Paste your link.');return}
     sending=true;
-    const r=await api('/api/bounty/submit',{url:url});
+    const r=await api('/api/bounty/submit',{url:url,type:k==='by'?'yt':'tg'});
     sending=false;
     if(!r.ok){showToast(r.error||'Error');return}
-    $b('bn-url').value='';setState(r.data);showToast('Submitted! Status: Pending');paint();
-  });
+    $b(k+'-url').value='';setState(r.data);showToast('Submitted! Status: Pending');paint();
+  }));
   setInterval(paint,1000);
 })();
 </script>
+<style>
+#tk-bounty{flex-direction:column;gap:18px}
+.bcard{text-align:center;position:relative}
+.bbadge{position:absolute;top:12px;right:12px;font-size:11px;font-weight:800;letter-spacing:1px;background:#8b5cf6;color:#fff;border:2px solid var(--ink);border-radius:99px;padding:3px 12px}
+.bicon{width:62px;height:62px;margin:22px auto 10px;border-radius:50%;border:2px solid var(--ink);display:grid;place-items:center;font-size:26px;color:#fff;box-shadow:0 4px 0 var(--ink)}
+.btitle{display:block;font-size:19px;font-weight:800}
+.bdesc{font-size:13px;color:var(--mu);font-weight:600;margin:6px 0 10px;line-height:1.45}
+.breward{padding:10px 0;border-top:2px dashed rgba(20,16,43,.3);border-bottom:2px dashed rgba(20,16,43,.3);font-size:20px;font-weight:800;color:#0a7a4f}
+.breward span{color:#c97a00}
+.breq{margin-top:12px;text-align:left;font-size:12px;line-height:1.5;font-weight:600;background:#f6f3ff;border-left:5px solid #20b956;border-radius:10px;padding:10px 12px}
+.brow{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;font-size:13px;font-weight:700;word-break:break-all;text-align:left}
+</style>
 </body>
 </html>
