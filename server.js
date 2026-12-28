@@ -254,6 +254,16 @@ const PendingRequest = mongoose.model('PendingRequest', new mongoose.Schema({
     address: { type: String, required: true }
 }));
 
+// ---------- TELEGRAM BOUNTY (admin manually approve/reject karta hai) ----------
+const BOUNTY_MIN = 5000000, BOUNTY_MAX = 50000000; // BabyDoge
+const BountySchema = new mongoose.Schema({
+    userId: { type: String, required: true }, post: { type: String, required: true },
+    status: { type: String, default: 'PENDING' }, reward: { type: Number, default: 0 }, createdAt: { type: Number, default: Date.now }
+});
+BountySchema.index({ userId: 1 }, { unique: true, partialFilterExpression: { status: 'PENDING' } });
+BountySchema.index({ post: 1 }, { unique: true, partialFilterExpression: { status: { $in: ['PENDING', 'APPROVED'] } } });
+const Bounty = mongoose.model('Bounty', BountySchema);
+
 const PendingClaim = mongoose.model('PendingClaim', new mongoose.Schema({
     userId: { type: String, required: true, unique: true },
     task: { type: String, required: true },
@@ -713,6 +723,8 @@ function publicUser(u, pending) {
 async function userView(u) {
     const p = await PendingClaim.findOne({ userId: u.id });
     const view = publicUser(u, p);
+    view.bounty = (await Bounty.find({ userId: u.id }).sort({ _id: -1 }).limit(3).lean())
+        .map(b => ({ post: b.post, status: b.status, reward: b.reward / U }));
     const oa = await AdSession.findOne({ userId: u.id, status: 'OPEN', startedAt: { $gt: Date.now() - AD_TOKEN_TTL_MS } }, { token: 1, startedAt: 1 }).lean();
     view.openAd = oa ? { token: oa.token, startedAt: oa.startedAt, minWatch: AD_MIN_WATCH_MS, ready: Date.now() - oa.startedAt >= AD_MIN_WATCH_MS } : null;
     const paid = new Map(cleanReferrals(u.referrals).map(r => [r.id, r]));
@@ -1005,6 +1017,24 @@ app.post('/api/tap', auth, wrap(async (req, res) => {
 }));
 
 // Telegram Channel tasks (tg2 + tg3)
+app.post('/api/bounty/submit', auth, wrap(async (req, res) => {
+    const u = req.user;
+    if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    const sg = secGate(u, 'reward');
+    if (sg) return res.status(403).json({ ok: false, ...sg });
+    if (!rl('bounty:' + u.id, 5, 60000)) return res.json({ ok: false, error: 'Please wait a moment.' });
+    const m = String(req.body.url || '').trim().match(/^(?:https?:\/\/)?t\.me\/([A-Za-z][A-Za-z0-9_]{3,31})\/(\d{1,10})(?:\?.*)?$/);
+    if (!m) return res.json({ ok: false, error: 'Send a public channel post link, like https://t.me/yourchannel/12' });
+    const post = m[1].toLowerCase() + '/' + m[2];
+    try { await Bounty.create({ userId: u.id, post }); }
+    catch (e) {
+        if (e.code !== 11000) throw e;
+        return res.json({ ok: false, error: 'You already have a pending request, or this post was already submitted.' });
+    }
+    sendMsg(ADMIN_ID, `✈️ New Telegram bounty request\nUser ID: ${u.id}\nhttps://t.me/${post}\nAdmin panel me check karein.`, undefined, false);
+    res.json({ ok: true, data: await userView(u) });
+}));
+
 app.post('/api/task', auth, wrap(async (req, res) => {
     const u = req.user;
     const taskId = String(req.body.taskId || '');
@@ -1867,6 +1897,14 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 
     const payInfo = 'Withdrawals: <b>Manual</b> (pehle payment bhejo, phir Approve dabao)';
 
+    const bounties = await Bounty.find({ status: 'PENDING' }).sort({ _id: 1 }).limit(50).lean();
+    const bountyCards = bounties.map(b => `<div style="border:1px solid #243049;border-radius:12px;padding:14px;margin-bottom:12px">
+<code>${esc(b.userId)}</code><br><a style="color:#19f5a5;word-break:break-all" target="_blank" rel="noopener" href="https://t.me/${esc(b.post)}">https://t.me/${esc(b.post)}</a><br>
+<button class="cp" data-copy="https://t.me/${esc(b.post)}">📋 Copy Link</button>
+<p style="font-size:12px;color:#7e8ba3;margin:8px 0">Check: 1000+ subscribers, channel isi user ka ho</p>
+<input id="bn_${b._id}" type="number" placeholder="Reward ${BOUNTY_MIN} - ${BOUNTY_MAX}" style="margin-bottom:8px">
+<button class="b g" data-act="bn" data-do="approve" data-id="${b._id}">✅ Approve</button> <button class="b r" data-act="bn" data-do="reject" data-id="${b._id}">❌ Reject</button></div>`).join('');
+
     res.send(`<!DOCTYPE html><html><head><title>BabyDoge TapFi Admin</title><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>*{box-sizing:border-box;font-family:'Segoe UI',sans-serif}body{background:#05080f;color:#f3f4f6;margin:0;padding:16px}h1{color:#19f5a5;font-size:22px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
 .lo{background:#ef4444;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
@@ -1900,6 +1938,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus, AdsGram ads aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
 <div class="card"><h3>🧹 Channel Sweep (manual)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:8px">Auto sweep band hai (isse verified count achanak nahi girta). Is button se jab chaho sab verified users ko channel ke liye live check kar sakte ho; jo channel chhod chuke honge wo unverify honge.</p><p style="font-size:12px;margin-bottom:10px">${sweepText()}</p><button class="b g" style="width:100%" data-act="sweep">Re-check all verified users now</button></div>
 <div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<p style="font-size:12px;margin-bottom:8px">🔴 High risk: <b>${riskHigh}</b> &nbsp; 🟡 Medium: <b>${riskMed}</b> &nbsp; 🟢 Low: <b>${pending.length - riskHigh - riskMed}</b></p>${riskHigh ? `<button class="b r" style="width:100%;margin-bottom:10px" data-act="rejhigh">Reject all 🔴 High-risk requests (balance refund)</button>` : ''}${reqRows}` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
+<div class="card"><h3>🎯 Telegram Bounty Requests (${bounties.length})</h3>${bountyCards || '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
 <div class="card"><h3>🛠 Referral Repair</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Missed referrals (user verified but referrer got no bonus) ko ek click me theek karo.</p><button class="b g" style="width:100%" data-act="rep">Repair All Referrals</button></div>
 <div class="card"><h3>📢 Broadcast</h3><input id="bcimg" placeholder="🖼 Image link (optional) - direct link jaise https://i.ibb.co/xxxx/pic.jpg" style="width:100%;margin-bottom:10px"><textarea id="bc" rows="3" placeholder="Message / description to all users..."></textarea><button class="b" style="margin-top:10px;width:100%" data-act="bc">Send Broadcast</button></div>
@@ -1909,6 +1948,7 @@ try{await navigator.clipboard.writeText(v)}catch(x){const t=document.createEleme
 c.textContent='✅ Copied';setTimeout(()=>c.textContent=old,1500)});
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();alert(d.message||'Done');return d}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;let d;
+if(a==='bn'){d=await post('/admin/bounty',{id:b.dataset.id,action:b.dataset.do,reward:document.getElementById('bn_'+b.dataset.id).value});if(d.ok)location.reload();return}
 const h=document.getElementById('tx_'+b.dataset.id);
 if(a==='verify'){await post('/admin/verify-tx',{reqId:b.dataset.id,txHash:h.value});return}
 if(a==='req'){d=await post('/admin/action',{reqId:b.dataset.id,action:b.dataset.do,txHash:h?h.value:''});if(!d.ok)return}
@@ -1927,6 +1967,20 @@ else if(a==='msg'){const message=document.getElementById('smsg').value;if(!messa
 else if(a==='bc'){const message=document.getElementById('bc').value;const image=document.getElementById('bcimg').value.trim();if(!message&&!image)return;if(!confirm(image?'Send image + text to all users?':'Send to all users?'))return;d=await post('/admin/broadcast',{message,image})}
 if(a!=='msg'&&a!=='bc')location.reload()});
 </script></body></html>`);
+}));
+
+app.post('/admin/bounty', checkAdmin, wrap(async (req, res) => {
+    const { id, action } = req.body;
+    if (!mongoose.isValidObjectId(id) || !['approve', 'reject'].includes(action)) return res.json({ ok: false, message: 'Invalid request' });
+    const approve = action === 'approve', n = Number(req.body.reward);
+    if (approve && !(n >= BOUNTY_MIN && n <= BOUNTY_MAX)) return res.json({ ok: false, message: `Reward ${BOUNTY_MIN} se ${BOUNTY_MAX} ke darmiyan likho` });
+    // sirf PENDING badalta hai, is liye double approve namumkin
+    const b = await Bounty.findOneAndUpdate({ _id: id, status: 'PENDING' },
+        { status: approve ? 'APPROVED' : 'REJECTED', reward: approve ? toMicro(n) : 0 }, { new: true });
+    if (!b) return res.json({ ok: false, message: 'Request pehle hi process ho chuki hai' });
+    if (approve) await User.updateOne({ id: b.userId }, { $inc: { balance: b.reward } });
+    sendMsg(b.userId, approve ? `🎉 Your bounty is approved! +${fmtD(b.reward)} ${COIN} added to your balance.` : '❌ Your bounty request was rejected.');
+    res.json({ ok: true, message: approve ? 'Approved!' : 'Rejected!' });
 }));
 
 app.post('/admin/action', checkAdmin, wrap(async (req, res) => {
