@@ -255,12 +255,13 @@ const PendingRequest = mongoose.model('PendingRequest', new mongoose.Schema({
 }));
 
 // ---------- TELEGRAM BOUNTY (admin manually approve/reject karta hai) ----------
-const BOUNTY_MIN = 5000000, BOUNTY_MAX = 50000000; // BabyDoge
+const BOUNTY_MIN = 50000000, BOUNTY_MAX = 2000000000; // BabyDoge
+const bountyUrl = p => p.startsWith('yt:') ? 'https://www.youtube.com/watch?v=' + p.slice(3) : 'https://t.me/' + p;
 const BountySchema = new mongoose.Schema({
     userId: { type: String, required: true }, post: { type: String, required: true },
     status: { type: String, default: 'PENDING' }, reward: { type: Number, default: 0 }, createdAt: { type: Number, default: Date.now }
 });
-BountySchema.index({ userId: 1 }, { unique: true, partialFilterExpression: { status: 'PENDING' } });
+BountySchema.index({ userId: 1, post: 1 }, { unique: true, partialFilterExpression: { status: 'PENDING' } });
 BountySchema.index({ post: 1 }, { unique: true, partialFilterExpression: { status: { $in: ['PENDING', 'APPROVED'] } } });
 const Bounty = mongoose.model('Bounty', BountySchema);
 
@@ -723,7 +724,7 @@ function publicUser(u, pending) {
 async function userView(u) {
     const p = await PendingClaim.findOne({ userId: u.id });
     const view = publicUser(u, p);
-    view.bounty = (await Bounty.find({ userId: u.id }).sort({ _id: -1 }).limit(3).lean())
+    view.bounty = (await Bounty.find({ userId: u.id }).sort({ _id: -1 }).limit(6).lean())
         .map(b => ({ post: b.post, status: b.status, reward: b.reward / U }));
     const oa = await AdSession.findOne({ userId: u.id, status: 'OPEN', startedAt: { $gt: Date.now() - AD_TOKEN_TTL_MS } }, { token: 1, startedAt: 1 }).lean();
     view.openAd = oa ? { token: oa.token, startedAt: oa.startedAt, minWatch: AD_MIN_WATCH_MS, ready: Date.now() - oa.startedAt >= AD_MIN_WATCH_MS } : null;
@@ -1023,15 +1024,18 @@ app.post('/api/bounty/submit', auth, wrap(async (req, res) => {
     const sg = secGate(u, 'reward');
     if (sg) return res.status(403).json({ ok: false, ...sg });
     if (!rl('bounty:' + u.id, 5, 60000)) return res.json({ ok: false, error: 'Please wait a moment.' });
-    const m = String(req.body.url || '').trim().match(/^(?:https?:\/\/)?t\.me\/([A-Za-z][A-Za-z0-9_]{3,31})\/(\d{1,10})(?:\?.*)?$/);
-    if (!m) return res.json({ ok: false, error: 'Send a public channel post link, like https://t.me/yourchannel/12' });
-    const post = m[1].toLowerCase() + '/' + m[2];
+    const url = String(req.body.url || '').trim(), isYt = req.body.type === 'yt';
+    const m = isYt
+        ? url.match(/^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#]*&)?v=|live\/))([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/)
+        : url.match(/^(?:https?:\/\/)?t\.me\/([A-Za-z][A-Za-z0-9_]{3,31})\/(\d{1,10})(?:\?.*)?$/);
+    if (!m) return res.json({ ok: false, error: isYt ? 'Send a valid YouTube video link.' : 'Send a public channel post link, like https://t.me/yourchannel/12' });
+    const post = isYt ? 'yt:' + m[1] : m[1].toLowerCase() + '/' + m[2];
     try { await Bounty.create({ userId: u.id, post }); }
     catch (e) {
         if (e.code !== 11000) throw e;
         return res.json({ ok: false, error: 'You already have a pending request, or this post was already submitted.' });
     }
-    sendMsg(ADMIN_ID, `✈️ New Telegram bounty request\nUser ID: ${u.id}\nhttps://t.me/${post}\nAdmin panel me check karein.`, undefined, false);
+    sendMsg(ADMIN_ID, `🎁 New bounty request\nUser ID: ${u.id}\n${bountyUrl(post)}\nAdmin panel me check karein.`, undefined, false);
     res.json({ ok: true, data: await userView(u) });
 }));
 
@@ -1899,9 +1903,9 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
 
     const bounties = await Bounty.find({ status: 'PENDING' }).sort({ _id: 1 }).limit(50).lean();
     const bountyCards = bounties.map(b => `<div style="border:1px solid #243049;border-radius:12px;padding:14px;margin-bottom:12px">
-<code>${esc(b.userId)}</code><br><a style="color:#19f5a5;word-break:break-all" target="_blank" rel="noopener" href="https://t.me/${esc(b.post)}">https://t.me/${esc(b.post)}</a><br>
-<button class="cp" data-copy="https://t.me/${esc(b.post)}">📋 Copy Link</button>
-<p style="font-size:12px;color:#7e8ba3;margin:8px 0">Check: 1000+ subscribers, channel isi user ka ho</p>
+<code>${esc(b.userId)}</code><br><a style="color:#19f5a5;word-break:break-all" target="_blank" rel="noopener" href="${esc(bountyUrl(b.post))}">${esc(bountyUrl(b.post))}</a><br>
+<button class="cp" data-copy="${esc(bountyUrl(b.post))}">📋 Copy Link</button>
+<p style="font-size:12px;color:#7e8ba3;margin:8px 0">Check: ${b.post.startsWith('yt:') ? 'video 4+ minute, 1000+ subscribers, 300+ views' : '1000+ subscribers'}, channel isi user ka ho</p>
 <input id="bn_${b._id}" type="number" placeholder="Reward ${BOUNTY_MIN} - ${BOUNTY_MAX}" style="margin-bottom:8px">
 <button class="b g" data-act="bn" data-do="approve" data-id="${b._id}">✅ Approve</button> <button class="b r" data-act="bn" data-do="reject" data-id="${b._id}">❌ Reject</button></div>`).join('');
 
@@ -1938,7 +1942,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus, AdsGram ads aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
 <div class="card"><h3>🧹 Channel Sweep (manual)</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:8px">Auto sweep band hai (isse verified count achanak nahi girta). Is button se jab chaho sab verified users ko channel ke liye live check kar sakte ho; jo channel chhod chuke honge wo unverify honge.</p><p style="font-size:12px;margin-bottom:10px">${sweepText()}</p><button class="b g" style="width:100%" data-act="sweep">Re-check all verified users now</button></div>
 <div class="card"><h3>⏳ Pending Withdrawal Requests</h3>${pending.length ? `<p style="font-size:12px;margin-bottom:8px">🔴 High risk: <b>${riskHigh}</b> &nbsp; 🟡 Medium: <b>${riskMed}</b> &nbsp; 🟢 Low: <b>${pending.length - riskHigh - riskMed}</b></p>${riskHigh ? `<button class="b r" style="width:100%;margin-bottom:10px" data-act="rejhigh">Reject all 🔴 High-risk requests (balance refund)</button>` : ''}${reqRows}` : '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
-<div class="card"><h3>🎯 Telegram Bounty Requests (${bounties.length})</h3>${bountyCards || '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
+<div class="card"><h3>🎯 Bounty Requests (${bounties.length})</h3>${bountyCards || '<p style="color:#7e8ba3;font-size:12px">No pending requests.</p>'}</div>
 <div class="card"><h3>🔍 Search & Manage User</h3><form method="GET" class="row"><input name="search" placeholder="Telegram ID or @username" value="${esc(q)}"><button class="b">Search</button></form>${userBox}</div>
 <div class="card"><h3>🛠 Referral Repair</h3><p style="font-size:12px;color:#7e8ba3;margin-bottom:10px">Missed referrals (user verified but referrer got no bonus) ko ek click me theek karo.</p><button class="b g" style="width:100%" data-act="rep">Repair All Referrals</button></div>
 <div class="card"><h3>📢 Broadcast</h3><input id="bcimg" placeholder="🖼 Image link (optional) - direct link jaise https://i.ibb.co/xxxx/pic.jpg" style="width:100%;margin-bottom:10px"><textarea id="bc" rows="3" placeholder="Message / description to all users..."></textarea><button class="b" style="margin-top:10px;width:100%" data-act="bc">Send Broadcast</button></div>
