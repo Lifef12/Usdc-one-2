@@ -155,8 +155,21 @@ const YT_TASKS = ['yt1', 'yt2'];
 // Welcome image: direct image link (i.ibb.co/...jpg). ibb.co PAGE link (ibb.co/xxxx) Telegram accept nahi karta.
 // Render Environment me WELCOME_IMG set karo to ye default override ho jayega.
 const WELCOME_IMG = process.env.WELCOME_IMG !== undefined
-    ? process.env.WELCOME_IMG
-    : 'https://i.ibb.co/m51Xb8Bt/maxresdefault.jpg';
+    ? process.env.WELCOME_IMG.trim()
+    : 'https://i.ibb.co/L230nqg/file-00000000654c8211bdea39180641aa19.png';
+
+// ibb.co ka PAGE link diya ho to us se direct image link khud nikal lo
+let welcomeDirect = '';
+async function welcomeImage() {
+    if (welcomeDirect) return welcomeDirect;
+    if (!/^https?:\/\/(www\.)?ibb\.co\//i.test(WELCOME_IMG)) return WELCOME_IMG;
+    try {
+        const pr = await fetch(WELCOME_IMG, { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+        const m = (await pr.text()).match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+        if (m) return (welcomeDirect = m[1].replace(/&amp;/g, '&'));
+    } catch (e) { console.log('Welcome image link error:', e.message); }
+    return WELCOME_IMG;
+}
 
 const WELCOME_TEXT = 'Hello, welcome to <b>BabyDoge TapFi</b>! 🐶 Get ready for an exciting earning experience!\n\n' +
     'Join us, tap the coin, complete daily challenges, and invite your friends to earn BabyDoge rewards! ' +
@@ -503,10 +516,11 @@ const sendMsg = (chat_id, text, reply_markup, html = true) =>
 
 async function sendWelcome(chatId, reply_markup) {
     if (WELCOME_IMG) {
-        const isGif = /\.(gif|mp4)(\?.*)?$/i.test(WELCOME_IMG);
+        const img = await welcomeImage();
+        const isGif = /\.(gif|mp4)(\?.*)?$/i.test(img);
         const r = await tg(isGif ? 'sendAnimation' : 'sendPhoto', {
             chat_id: chatId,
-            [isGif ? 'animation' : 'photo']: WELCOME_IMG,
+            [isGif ? 'animation' : 'photo']: img,
             caption: WELCOME_TEXT,
             parse_mode: 'HTML',
             reply_markup
@@ -1423,7 +1437,7 @@ let logoData = '';
 async function loadLogo() {
     if (logoData) return logoData;
     try {
-        const r = await fetch(CARD_LOGO_URL, { signal: AbortSignal.timeout(8000) });
+        const r = await fetch(process.env.CARD_LOGO_URL || await welcomeImage(), { signal: AbortSignal.timeout(8000) });
         if (r.ok) logoData = `data:${r.headers.get('content-type') || 'image/jpeg'};base64,` + Buffer.from(await r.arrayBuffer()).toString('base64');
     } catch (e) { console.log('logo error:', e.message); }
     return logoData;
