@@ -1951,15 +1951,11 @@ async function xadWatch(i) {
 // App start (sab functions aur constants ke baad)
 startApp();
 </script>
-<!-- ===== UPDATE: AdsGram, menu, wallet ===== -->
+<!-- ===== UPDATE: ads, menu, wallet ===== -->
 <script>
 (function () {
-const ADSGRAM_BLOCK = '66962';
 const PROOF_URL = 'https://t.me/cryptotech16';
 
-const sdk = document.createElement('script');
-sdk.src = 'https://sad.adsgram.ai/js/sad.min.js';
-document.head.appendChild(sdk);
 const font = document.createElement('link');
 font.rel = 'stylesheet';
 font.href = 'https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap';
@@ -2073,26 +2069,20 @@ const wdLabel = () => { $id('wd-btn').innerText = '↓ WITHDRAW'; };
 $id('manual-addr').addEventListener('input', wdLabel);
 wdLabel();
 
-/* High Earning ads: AdsGram */
-let ctl = null;
+/* High Earning ads: Monetag */
 window.xadWatch = async function (i) {
   if (!S || !S.isVerified) { showVerify(); return; }
   if (xadBusy || busy || adBusy) return;
   if (typeof i === 'number' && i !== xadToday) return;
   if (xadToday >= xadLimit) { showToast('Daily limit reached. Try again after 24 hours.'); return; }
-  if (!window.Adsgram) { showToast('Ad is not ready yet. Please try again shortly.'); return; }
+  if (typeof show_12348157 !== 'function') { showToast('Ad is not ready yet. Please try again shortly.'); return; }
   xadBusy = true; renderXad();
   try {
-    if (!ctl) ctl = window.Adsgram.init({ blockId: ADSGRAM_BLOCK });
     const st = await api('/api/xad/start');
     if (!st.ok) { showToast(st.error || 'Error'); return; }
     const t0 = Date.now();
-    try {
-      const res = await ctl.show();
-      if (res && res.done === false) throw res;
-    } catch (e) { showToast('No reward. AdsGram: ' + ((e && e.description) || 'ad not completed')); return; }
-    const wait = XAD_MIN_WATCH - (Date.now() - t0); // server needs 15s
-    if (wait > 0) await sleep(wait + 300);
+    try { await show_12348157(); } catch (e) { showToast('Ad was not completed. Please watch it again.'); return; }
+    if (Date.now() - t0 < XAD_MIN_WATCH - 500) { showToast('Watch the full 15 seconds. Open the ad again.'); return; }
     const cl = await api('/api/xad/claim', { token: st.token });
     if (!cl.ok) { showToast(cl.error || 'Reward could not be confirmed'); return; }
     xadToday = Number(cl.today) || xadToday + 1;
