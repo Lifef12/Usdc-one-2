@@ -155,21 +155,8 @@ const YT_TASKS = ['yt1', 'yt2'];
 // Welcome image: direct image link (i.ibb.co/...jpg). ibb.co PAGE link (ibb.co/xxxx) Telegram accept nahi karta.
 // Render Environment me WELCOME_IMG set karo to ye default override ho jayega.
 const WELCOME_IMG = process.env.WELCOME_IMG !== undefined
-    ? process.env.WELCOME_IMG.trim()
-    : 'https://i.ibb.co/L230nqg/file-00000000654c8211bdea39180641aa19.png';
-
-// ibb.co ka PAGE link diya ho to us se direct image link khud nikal lo
-let welcomeDirect = '';
-async function welcomeImage() {
-    if (welcomeDirect) return welcomeDirect;
-    if (!/^https?:\/\/(www\.)?ibb\.co\//i.test(WELCOME_IMG)) return WELCOME_IMG;
-    try {
-        const pr = await fetch(WELCOME_IMG, { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'Mozilla/5.0' } });
-        const m = (await pr.text()).match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
-        if (m) return (welcomeDirect = m[1].replace(/&amp;/g, '&'));
-    } catch (e) { console.log('Welcome image link error:', e.message); }
-    return WELCOME_IMG;
-}
+    ? process.env.WELCOME_IMG
+    : 'https://i.ibb.co/m51Xb8Bt/maxresdefault.jpg';
 
 const WELCOME_TEXT = 'Hello, welcome to <b>BabyDoge TapFi</b>! 🐶 Get ready for an exciting earning experience!\n\n' +
     'Join us, tap the coin, complete daily challenges, and invite your friends to earn BabyDoge rewards! ' +
@@ -272,11 +259,25 @@ const BOUNTY_MIN = 50000000, BOUNTY_MAX = 2000000000; // BabyDoge
 const bountyUrl = p => p.startsWith('yt:') ? 'https://www.youtube.com/watch?v=' + p.slice(3) : 'https://t.me/' + p;
 const BountySchema = new mongoose.Schema({
     userId: { type: String, required: true }, post: { type: String, required: true },
-    status: { type: String, default: 'PENDING' }, reward: { type: Number, default: 0 }, createdAt: { type: Number, default: Date.now }
+    channel: { type: String }, status: { type: String, default: 'PENDING' }, reward: { type: Number, default: 0 }, createdAt: { type: Number, default: Date.now }
 });
 BountySchema.index({ userId: 1, post: 1 }, { unique: true, partialFilterExpression: { status: 'PENDING' } });
 BountySchema.index({ post: 1 }, { unique: true, partialFilterExpression: { status: { $in: ['PENDING', 'APPROVED'] } } });
+BountySchema.index({ channel: 1 }, { unique: true, partialFilterExpression: { channel: { $type: 'string' } } });
 const Bounty = mongoose.model('Bounty', BountySchema);
+mongoose.connection.once('open', async () => {
+    await Bounty.collection.dropIndex('userId_1').catch(() => {}); // purani "ek hi pending" wali pabandi
+    for (const b of await Bounty.find({ channel: { $exists: false }, post: /^(?!yt:)/ }).lean()) // purani Telegram requests
+        await Bounty.updateOne({ _id: b._id }, { channel: 'tg:' + b.post.split('/')[0] }).catch(() => {});
+});
+// Video ka channel YouTube se (oEmbed, key ki zaroorat nahi) - sirf duplicate rokne ke liye
+async function ytChannel(videoId) {
+    try {
+        const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + videoId), { signal: AbortSignal.timeout(8000) });
+        const a = r.ok && (await r.json()).author_url;
+        return a ? 'yt:' + a.replace(/^https?:\/\/(www\.)?youtube\.com\//, '').toLowerCase() : '';
+    } catch (e) { return ''; }
+}
 
 const PendingClaim = mongoose.model('PendingClaim', new mongoose.Schema({
     userId: { type: String, required: true, unique: true },
@@ -516,11 +517,10 @@ const sendMsg = (chat_id, text, reply_markup, html = true) =>
 
 async function sendWelcome(chatId, reply_markup) {
     if (WELCOME_IMG) {
-        const img = await welcomeImage();
-        const isGif = /\.(gif|mp4)(\?.*)?$/i.test(img);
+        const isGif = /\.(gif|mp4)(\?.*)?$/i.test(WELCOME_IMG);
         const r = await tg(isGif ? 'sendAnimation' : 'sendPhoto', {
             chat_id: chatId,
-            [isGif ? 'animation' : 'photo']: img,
+            [isGif ? 'animation' : 'photo']: WELCOME_IMG,
             caption: WELCOME_TEXT,
             parse_mode: 'HTML',
             reply_markup
@@ -1044,10 +1044,14 @@ app.post('/api/bounty/submit', auth, wrap(async (req, res) => {
         : url.match(/^(?:https?:\/\/)?t\.me\/([A-Za-z][A-Za-z0-9_]{3,31})\/(\d{1,10})(?:\?.*)?$/);
     if (!m) return res.json({ ok: false, error: isYt ? 'Send a valid YouTube video link.' : 'Send a public channel post link, like https://t.me/yourchannel/12' });
     const post = isYt ? 'yt:' + m[1] : m[1].toLowerCase() + '/' + m[2];
-    try { await Bounty.create({ userId: u.id, post }); }
+    const channel = isYt ? await ytChannel(m[1]) : 'tg:' + m[1].toLowerCase();
+    if (!channel) return res.json({ ok: false, error: 'Could not read this video. Make sure it is public and try again.' });
+    const claimed = 'This channel has already been claimed. Please submit from a new channel.';
+    if (await Bounty.exists({ channel })) return res.json({ ok: false, error: claimed });
+    try { await Bounty.create({ userId: u.id, post, channel }); }
     catch (e) {
         if (e.code !== 11000) throw e;
-        return res.json({ ok: false, error: 'You already have a pending request, or this post was already submitted.' });
+        return res.json({ ok: false, error: claimed });
     }
     sendMsg(ADMIN_ID, `🎁 New bounty request\nUser ID: ${u.id}\n${bountyUrl(post)}\nAdmin panel me check karein.`, undefined, false);
     res.json({ ok: true, data: await userView(u) });
@@ -1437,7 +1441,7 @@ let logoData = '';
 async function loadLogo() {
     if (logoData) return logoData;
     try {
-        const r = await fetch(process.env.CARD_LOGO_URL || await welcomeImage(), { signal: AbortSignal.timeout(8000) });
+        const r = await fetch(CARD_LOGO_URL, { signal: AbortSignal.timeout(8000) });
         if (r.ok) logoData = `data:${r.headers.get('content-type') || 'image/jpeg'};base64,` + Buffer.from(await r.arrayBuffer()).toString('base64');
     } catch (e) { console.log('logo error:', e.message); }
     return logoData;
@@ -1916,8 +1920,15 @@ app.get('/admin/dashboard', checkAdmin, wrap(async (req, res) => {
     const payInfo = 'Withdrawals: <b>Manual</b> (pehle payment bhejo, phir Approve dabao)';
 
     const bounties = await Bounty.find({ status: 'PENDING' }).sort({ _id: 1 }).limit(50).lean();
+    const bStats = {};
+    for (const x of await Bounty.aggregate([{ $match: { userId: { $in: bounties.map(b => b.userId) } } },
+        { $group: { _id: { u: '$userId', s: '$status' }, n: { $sum: 1 } } }])) {
+        const t = bStats[x._id.u] || (bStats[x._id.u] = { total: 0, APPROVED: 0, REJECTED: 0, PENDING: 0 });
+        t[x._id.s] = x.n; t.total += x.n;
+    }
     const bountyCards = bounties.map(b => `<div style="border:1px solid #243049;border-radius:12px;padding:14px;margin-bottom:12px">
-<code>${esc(b.userId)}</code><br><a style="color:#19f5a5;word-break:break-all" target="_blank" rel="noopener" href="${esc(bountyUrl(b.post))}">${esc(bountyUrl(b.post))}</a><br>
+<code>${esc(b.userId)}</code><br>
+<div style="font-size:13px;margin:6px 0 10px;line-height:1.7">📊 Total submit: <b>${bStats[b.userId].total}</b> | ✅ Approved: <b>${bStats[b.userId].APPROVED}</b> | ❌ Rejected: <b>${bStats[b.userId].REJECTED}</b> | ⏳ Pending: <b>${bStats[b.userId].PENDING}</b><br>📌 Channel: <code>${esc(b.channel || '-')}</code></div><a style="color:#19f5a5;word-break:break-all" target="_blank" rel="noopener" href="${esc(bountyUrl(b.post))}">${esc(bountyUrl(b.post))}</a><br>
 <button class="cp" data-copy="${esc(bountyUrl(b.post))}">📋 Copy Link</button>
 <p style="font-size:12px;color:#7e8ba3;margin:8px 0">Check: ${b.post.startsWith('yt:') ? 'video 4+ minute, 1000+ subscribers, 300+ views' : '1000+ subscribers'}, channel isi user ka ho</p>
 <input id="bn_${b._id}" type="number" placeholder="Reward ${BOUNTY_MIN} - ${BOUNTY_MAX}" style="margin-bottom:8px">
@@ -2722,6 +2733,82 @@ app.post('/admin/ads-list/bulk', checkAdmin, wrap(async (req, res) => {
         await sendMsg(id, block ? '🚫 <b>Your account has been blocked by admin.</b>' : '✅ <b>Your account has been unblocked by admin.</b>');
         await sleep(60);
     }
+}));
+
+// =====================================================
+// ADSGRAM HIGH-EARNING ADS (Monetag "Watch Ads" se alag)
+// 300,000 BabyDoge per ad | 20 ads / rolling 24 ghante | poora 15s watch
+// Early claim = session EXPIRE -> user dobara "Watch AdsGram Ad" dabaye
+// =====================================================
+const XAD_REWARD = 300000 * U;
+const XAD_LIMIT = 20;
+const XAD_WINDOW_MS = 24 * 3600 * 1000;
+const XAD_MIN_MS = 15 * 1000;
+const XAD_TTL_MS = 10 * 60 * 1000;
+
+const XadSession = mongoose.models.XadSession || mongoose.model('XadSession', new mongoose.Schema({
+    token: { type: String, required: true, unique: true },
+    userId: { type: String, required: true, index: true },
+    startedAt: { type: Number, default: 0 },
+    status: { type: String, default: 'OPEN' },          // OPEN | CLAIMED | EXPIRED
+    claimedAt: { type: Number, default: 0 },
+    createdAt: { type: Date, default: Date.now, expires: 7 * 24 * 3600 }
+}));
+
+const xadCount = uid => XadSession.countDocuments({
+    userId: String(uid), status: 'CLAIMED', claimedAt: { $gt: Date.now() - XAD_WINDOW_MS }
+});
+
+// Frontend ke liye: aaj kitne ads ho chuke
+app.post('/api/xad/status', auth, wrap(async (req, res) => {
+    const today = await xadCount(req.user.id);
+    res.json({ ok: true, today, limit: XAD_LIMIT });
+}));
+
+// Ad shuru: server par timer start, token milta hai
+app.post('/api/xad/start', auth, wrap(async (req, res) => {
+    const u = req.user;
+    if (!u.isVerified) return res.json({ ok: false, error: 'Please verify channels first.' });
+    if (SECURITY_ON && u.secStatus === 'SECURITY_BLOCKED') return res.status(403).json({ ok: false, error: 'Account blocked for security reasons.' });
+    if (!rl('xadstart:' + u.id, 10, 60000)) return res.json({ ok: false, error: 'Too many attempts. Please wait a minute.' });
+    const guard = await telegramGuard(u);
+    if (guard) return res.json({ ok: false, error: guard });
+    if ((await xadCount(u.id)) >= XAD_LIMIT) {
+        return res.json({ ok: false, error: 'Daily limit reached (20 ads). Come back after 24 hours.' });
+    }
+    // Purane OPEN sessions band (ek waqt me ek hi ad)
+    await XadSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+    const token = crypto.randomBytes(16).toString('hex');
+    await XadSession.create({ token, userId: u.id, startedAt: Date.now(), status: 'OPEN' });
+    res.json({ ok: true, token, minWatch: XAD_MIN_MS });
+}));
+
+// Claim: sirf 15s guzarne ke baad, aur sirf ek bar
+app.post('/api/xad/claim', auth, wrap(async (req, res) => {
+    const u = req.user;
+    const tok = String(req.body.token || '');
+    if (!/^[a-f0-9]{32}$/.test(tok)) return res.json({ ok: false, error: 'Invalid ad session.' });
+    if ((await xadCount(u.id)) >= XAD_LIMIT) return res.json({ ok: false, error: 'Daily limit reached (20 ads).' });
+
+    const now = Date.now();
+    // ATOMIC: OPEN -> CLAIMED sirf tab jab 15s guzar chuke hon aur session 10 min se purana na ho
+    const s = await XadSession.findOneAndUpdate(
+        { token: tok, userId: u.id, status: 'OPEN', startedAt: { $gte: now - XAD_TTL_MS, $lte: now - XAD_MIN_MS } },
+        { $set: { status: 'CLAIMED', claimedAt: now } },
+        { new: true }
+    );
+    if (!s) {
+        const f = await XadSession.findOne({ token: tok, userId: u.id, status: 'OPEN' }).lean();
+        if (f && now - f.startedAt < XAD_MIN_MS) {
+            // Jaldi claim = session khatam, user ko dobara ad dekhna hoga
+            await XadSession.updateOne({ _id: f._id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
+            return res.json({ ok: false, error: 'Ad 15 seconds se pehle band ho gaya. Reward nahi mila. Dobara "Watch AdsGram Ad" dabao aur poora ad dekho.' });
+        }
+        return res.json({ ok: false, error: 'Ad session expired. Please watch the ad again.' });
+    }
+
+    await User.updateOne({ id: u.id }, { $inc: { balance: XAD_REWARD } });
+    res.json({ ok: true, reward: XAD_REWARD / U, today: await xadCount(u.id), limit: XAD_LIMIT });
 }));
 
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
