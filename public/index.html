@@ -730,7 +730,9 @@ const unlimited=()=>run(async()=>{
   // Monetag rewarded interstitial. Preload first (15s limit) so the button cannot hang on an ad that never loads
   try{
     await Promise.race([monetag({type:'preload'}),new Promise((_,no)=>setTimeout(()=>no('timeout'),15000))]);
-    await monetag();
+    stage('Showing ad…');
+    // safety limit: release the button if Monetag never answers
+    await Promise.race([monetag(),new Promise((_,no)=>setTimeout(()=>no('timeout'),90000))]);
   }catch(e){
     retryIdx=adIdx;adIdx=-1;
     return toast('Ad not available or not completed. Please try again in a minute.')}
