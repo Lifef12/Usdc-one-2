@@ -6,6 +6,7 @@
 <title>$NOT COIN</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+<script src="//libtl.com/sdk.js" data-zone="12587107" data-sdk="show_12587107"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,700;0,800;0,900;1,800;1,900&display=swap">
 <style>
 /* =====================================================================
@@ -704,50 +705,38 @@ document.addEventListener('click',e=>{
 });
 
 /* ===== Unlimited ads (Ads tab) ===== */
-let adIdx=-1,uCount=6,retryIdx=-1,adStage='Wait…';
-const stage=t=>{adStage=t;uRender()};
-// Rewarded ad (block 69242): a fresh controller on every tap; give up only if it never starts
-function showRewarded(){
-  return new Promise((ok,no)=>{
-    if(!window.Adsgram)return no({state:'load'});
-    try{if(adsgram&&adsgram.destroy)adsgram.destroy()}catch(e){}
-    adsgram=window.Adsgram.init({blockId:ADSGRAM_BLOCK});
-    const timer=setTimeout(()=>no({state:'load',description:'timeout'}),30000);
-    if(adsgram.addEventListener)adsgram.addEventListener('onStart',()=>clearTimeout(timer));
-    adsgram.show().then(r=>{clearTimeout(timer);ok(r)},e=>{clearTimeout(timer);no(e)});
-  });
-}
+let adIdx=-1,uCount=6,retryIdx=-1;
 const adCard=(title,reward,hint,btn)=>'<div class="adcard"><div class="art">🎬</div><div class="info"><b>'+title+'</b><em>+'+reward+' '+BL+' $NOT COIN</em><small>'+hint+'</small></div>'+btn+'</div>';
 const btn=(i,cls,text,off)=>'<button class="'+cls+'" data-i="'+i+'"'+(off?' disabled':'')+'>'+text+'</button>';
 function uRender(){
   const rw=fmt((S&&S.ads&&S.ads.reward)||2e5), w=S?watched():0;
   $('ulist').innerHTML=Array.from({length:uCount},(_,i)=>{
     const mine=i===adIdx, off=(busy||adToken)&&!mine;
-    const text=off?'Locked':mine&&adToken?'Claim':mine&&busy?adStage:'Open ›';
+    const text=off?'Locked':mine&&adToken?'Claim':mine&&busy?'Wait…':'Open ›';
     const hint=off?'Finish the current ad first.':mine&&adToken?'Ad watched ✓ Tap Claim.':'Watch the full ad, then claim.';
     return adCard('Watch Ad #'+(w+i+1),rw,hint,btn(i,mine&&adToken?'b-yel':'b-green',text,off||(mine&&busy)))}).join('');
 }
 $('ulist').onclick=e=>{const b=e.target.closest('button');if(!b||busy)return;adIdx=+b.dataset.i;unlimited()};
 addEventListener('scroll',()=>{if($('earn').classList.contains('on')&&$('cats').dataset.cur==='ads'&&innerHeight+scrollY>document.documentElement.scrollHeight-600){uCount+=4;uRender()}},{passive:true});
 const unlimited=()=>run(async()=>{
-  stage('Wait…');
+  uRender();
   if(adToken){const r=await api('/api/ad/claim',{token:adToken});
     if(fail(r)){if(/expired|invalid|full ad|too early/i.test(r.error))adToken=null;return}
     adToken=null;return toast('Reward claimed!')}
-  if(!window.Adsgram)return toast('Ad is not ready. Try again shortly.');
+  const monetag=window.show_12587107;
+  if(!monetag)return toast('Ad is not ready. Try again shortly.');
   const st=await api('/api/ad/start');if(fail(st))return;
   const t0=Date.now();
-  // AdsGram resolves only when the ad was watched to the end
-  stage('Loading ad…');
-  try{await showRewarded()}catch(e){
+  // Monetag rewarded interstitial. Preload first (15s limit) so the button cannot hang on an ad that never loads
+  try{
+    await Promise.race([monetag({type:'preload'}),new Promise((_,no)=>setTimeout(()=>no('timeout'),15000))]);
+    await monetag();
+  }catch(e){
     retryIdx=adIdx;adIdx=-1;
-    // AdsGram error: state 'load' / 'no ads' = nothing to show right now; otherwise the user closed the ad early
-    const noAds=e&&(e.state==='load'||/no ads|not available|no_ads/i.test(String(e.description||e.message||'')));
-    return toast(noAds?'No ads available right now. Please try again in a minute.':'Ad not completed. Tap Open Again and watch the full ad.')}
+    return toast('Ad not available or not completed. Please try again in a minute.')}
   lastInter=Date.now(); // no popup ad right after a rewarded ad
   // Server accepts a claim only 15s after start, so wait out any time left (short ads)
   const left=(+st.minWatch||15000)+500-(Date.now()-t0);
-  stage('Verifying…');
   if(left>0)await new Promise(done=>setTimeout(done,left));
   retryIdx=-1;adToken=st.token;toast('Ad watched. Tap Claim reward.');
 });
@@ -944,7 +933,7 @@ uRender=function(){
   const w=S?watched():0;
   $('ulist').innerHTML=Array.from({length:uCount},(_,i)=>{
     const mine=i===adIdx, off=(busy||adToken)?!mine:retryIdx>=0&&i!==retryIdx;
-    const text=off?'Locked':mine&&adToken?'Claim':mine&&busy?adStage:i===retryIdx&&!off?'Open Again':'Open ›';
+    const text=off?'Locked':mine&&adToken?'Claim':mine&&busy?'Wait…':i===retryIdx&&!off?'Open Again':'Open ›';
     const hint=off?'Finish the current ad first.':mine&&adToken?'Ad watched ✓ Tap Claim.':'Watch the full ad, then claim.';
     return adCard('Watch Ad #'+(w+i+1),bnb(R.ad),hint,btn(i,mine&&adToken?'b-yel':'b-green',text,off||(mine&&busy)));
   }).join('');
