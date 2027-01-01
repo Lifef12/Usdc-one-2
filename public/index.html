@@ -509,7 +509,7 @@ body.locked .topbar,body.locked main,body.locked nav{display:none!important}
    =================================================================== */
 const BOT='NotCoinEarnTg_Bot';                     // bot username without @
 const ADSGRAM_BLOCK='69242';                     // rewarded ad block (Tasks > Ads) - AdsGram
-const ADSGRAM_INTERSTITIAL_BLOCK='PASTE_OFF'; // popup ads OFF. To turn on again: 'int-68858'
+const ADSGRAM_INTERSTITIAL_BLOCK='int-68858'; // auto popup ads (AdsGram interstitial)
 const INTER_EVERY=2, INTER_COOLDOWN=30000, INTER_OPEN_DELAY=1500;
 const PROOF_URL='https://t.me/freeappsairdrops';        // "Payout proof" opens the payment channel
 let API='https://usdc-one-2-a7me.onrender.com';  // server URL
@@ -592,7 +592,6 @@ function block(msg){
 /* Adsgram */
 let adsgram=null, inter=null;
 try{if(window.Adsgram){
-  adsgram=window.Adsgram.init({blockId:ADSGRAM_BLOCK});
   if(ADSGRAM_INTERSTITIAL_BLOCK&&!ADSGRAM_INTERSTITIAL_BLOCK.startsWith('PASTE'))inter=window.Adsgram.init({blockId:ADSGRAM_INTERSTITIAL_BLOCK});
 }}catch(e){}
 
@@ -707,14 +706,15 @@ document.addEventListener('click',e=>{
 /* ===== Unlimited ads (Ads tab) ===== */
 let adIdx=-1,uCount=6,retryIdx=-1,adStage='Wait…';
 const stage=t=>{adStage=t;uRender()};
-// Give up if an ad never starts (an ad that has started is never cut off)
-function showAd(ctl,wait){
+// Rewarded ad (block 69242): a fresh controller on every tap; give up only if it never starts
+function showRewarded(){
   return new Promise((ok,no)=>{
-    const started=()=>clearTimeout(timer);
-    const end=()=>{clearTimeout(timer);if(ctl.removeEventListener)ctl.removeEventListener('onStart',started)};
-    const timer=setTimeout(()=>{end();no({state:'load',description:'timeout'})},wait);
-    if(ctl.addEventListener)ctl.addEventListener('onStart',started);
-    ctl.show().then(r=>{end();ok(r)},e=>{end();no(e)});
+    if(!window.Adsgram)return no({state:'load'});
+    try{if(adsgram&&adsgram.destroy)adsgram.destroy()}catch(e){}
+    adsgram=window.Adsgram.init({blockId:ADSGRAM_BLOCK});
+    const timer=setTimeout(()=>no({state:'load',description:'timeout'}),30000);
+    if(adsgram.addEventListener)adsgram.addEventListener('onStart',()=>clearTimeout(timer));
+    adsgram.show().then(r=>{clearTimeout(timer);ok(r)},e=>{clearTimeout(timer);no(e)});
   });
 }
 const adCard=(title,reward,hint,btn)=>'<div class="adcard"><div class="art">🎬</div><div class="info"><b>'+title+'</b><em>+'+reward+' '+BL+' $NOT COIN</em><small>'+hint+'</small></div>'+btn+'</div>';
@@ -734,16 +734,13 @@ const unlimited=()=>run(async()=>{
   if(adToken){const r=await api('/api/ad/claim',{token:adToken});
     if(fail(r)){if(/expired|invalid|full ad|too early/i.test(r.error))adToken=null;return}
     adToken=null;return toast('Reward claimed!')}
-  if(!adsgram)return toast('Ad is not ready. Try again shortly.');
-  if(interBusy){stage('Loading ad…');await interBusy} // let the popup ad finish or give up first
-  stage('Server…');
+  if(!window.Adsgram)return toast('Ad is not ready. Try again shortly.');
   const st=await api('/api/ad/start');if(fail(st))return;
   const t0=Date.now();
   // AdsGram resolves only when the ad was watched to the end
   stage('Loading ad…');
-  try{await showAd(adsgram,20000)}catch(e){
+  try{await showRewarded()}catch(e){
     retryIdx=adIdx;adIdx=-1;
-    try{if(adsgram.destroy)adsgram.destroy();adsgram=window.Adsgram.init({blockId:ADSGRAM_BLOCK})}catch(x){}
     // AdsGram error: state 'load' / 'no ads' = nothing to show right now; otherwise the user closed the ad early
     const noAds=e&&(e.state==='load'||/no ads|not available|no_ads/i.test(String(e.description||e.message||'')));
     return toast(noAds?'No ads available right now. Please try again in a minute.':'Ad not completed. Tap Open Again and watch the full ad.')}
@@ -756,12 +753,14 @@ const unlimited=()=>run(async()=>{
 });
 
 /* ===== Popup ads (interstitial) ===== */
-let tapCount=0, lastInter=0, interBusy=null, openShown=false;
+let tapCount=0, lastInter=0, interBusy=false, openShown=false;
 async function showPopup(force){
   if(!inter||interBusy||blocked||!S||!S.isVerified||busy||adToken)return;
   if(!force){tapCount++;if(tapCount%INTER_EVERY!==0)return}
   if(Date.now()-lastInter<INTER_COOLDOWN)return;
-  interBusy=showAd(inter,8000).then(()=>{lastInter=Date.now()},()=>{}).then(()=>{interBusy=null});
+  interBusy=true;
+  try{await inter.show();lastInter=Date.now()}catch(e){}
+  interBusy=false;
 }
 
 /* ===== Tasks ===== */
