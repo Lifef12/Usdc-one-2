@@ -1105,16 +1105,8 @@ app.post('/api/ad/start', auth, wrap(async (req, res) => {
     }
 
     const out = await withLock('adst:' + u.id, async () => {
-        const open = await AdSession.findOne({ userId: u.id, status: 'OPEN' }).lean();
-        if (open) {
-            const age = now - open.startedAt;
-            if (age < AD_MIN_WATCH_MS) {
-                await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
-            } else if (age < AD_TOKEN_TTL_MS) {
-                return { error: 'Please tap Claim on your current ad first.' };
-            }
-            await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
-        }
+        // Adhura ya purana ad band: har dafa naya timer, peeche kuch nahi chalta
+        await AdSession.updateMany({ userId: u.id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
         if (u.adLastClaim && now - Number(u.adLastClaim) < AD_NEXT_MIN_MS) {
             const fa = await secRecord(u.id, 'FAST_AD_CYCLE', AF.W.FAST_AD_CYCLE, { ip: normIp(req.ip), reason: 'next ad opened ' + (now - Number(u.adLastClaim)) + 'ms after claim' });
             if (fa === 'BLOCKED' || fa === 'RESTRICTED') return { sec: fa };
@@ -1961,7 +1953,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 <tr><td>👥 Referral bonus</td><td>${s.refs || 0}</td><td><b>${fmtD(rwRefs)} ${COIN}</b></td></tr>
 <tr><td>🎁 Joining bonus</td><td>${s.join || 0}</td><td><b>${fmtD(rwJoin)} ${COIN}</b></td></tr>
 <tr><td>🎬 Watch Ads</td><td>${totalAds}</td><td><b>${fmtD(rwAds)} ${COIN}</b></td></tr>
-<tr><td>👆 Tap + Daily + AdsGram + Admin (est.)</td><td>-</td><td><b>${fmtD(rwTap)} ${COIN}</b></td></tr>
+<tr><td>👆 Tap + Daily + High Earning + Admin (est.)</td><td>-</td><td><b>${fmtD(rwTap)} ${COIN}</b></td></tr>
 <tr><td><b>TOTAL</b></td><td></td><td><b>${fmtD(rwAll)} ${COIN}</b></td></tr>
 </table>
 <p style="font-size:11px;color:#7e8ba3;margin-top:8px">Tap line ka alag counter nahi hai, isliye wo hisaab se nikala gaya (balance + paid + pending - baaki rewards). Isme daily bonus, AdsGram ads aur admin ke add/cut bhi shamil hain. Purane users ko purane reward rates par mila tha, isliye ye numbers sirf andaza hain.</p></div>
@@ -2736,7 +2728,7 @@ app.post('/admin/ads-list/bulk', checkAdmin, wrap(async (req, res) => {
 }));
 
 // =====================================================
-// ADSGRAM HIGH-EARNING ADS (Monetag "Watch Ads" se alag)
+// HIGH-EARNING ADS (Monetag)
 // 300,000 BabyDoge per ad | 20 ads / rolling 24 ghante | poora 15s watch
 // Early claim = session EXPIRE -> user dobara "Watch AdsGram Ad" dabaye
 // =====================================================
@@ -2802,7 +2794,7 @@ app.post('/api/xad/claim', auth, wrap(async (req, res) => {
         if (f && now - f.startedAt < XAD_MIN_MS) {
             // Jaldi claim = session khatam, user ko dobara ad dekhna hoga
             await XadSession.updateOne({ _id: f._id, status: 'OPEN' }, { $set: { status: 'EXPIRED' } });
-            return res.json({ ok: false, error: 'Ad 15 seconds se pehle band ho gaya. Reward nahi mila. Dobara "Watch AdsGram Ad" dabao aur poora ad dekho.' });
+            return res.json({ ok: false, error: 'Ad closed before 15 seconds. No reward. Please watch the full ad again.' });
         }
         return res.json({ ok: false, error: 'Ad session expired. Please watch the ad again.' });
     }
